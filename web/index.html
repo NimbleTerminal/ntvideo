@@ -12,9 +12,9 @@
 <div id="terminal" aria-label="Video player terminal"></div>
 <script src="wasm_exec.js"></script>
 <script type="module">
- import {BoobaTerminal} from './booba/booba.js';
+ import {BoobaTerminal,parseRendererFromURL} from './booba/booba.js';
  import {registerBoobaHost} from './ntvideo/surface.js';
- const booba = new BoobaTerminal('terminal');
+ const booba = new BoobaTerminal('terminal',{renderer:parseRendererFromURL()});
  await booba.init();
  const unregister=registerBoobaHost('terminal',booba);
  const go=new Go();
@@ -30,10 +30,11 @@
      go._scheduledTimeouts.clear();
    }
    delete globalThis.bubbletea_read;delete globalThis.bubbletea_write;delete globalThis.bubbletea_resize;
+   delete globalThis.bubbletea_exited;delete globalThis.bubbletea_final;
    if(code) console.error(`Go exited with status ${code}`);
  };
  const params=new URLSearchParams(location.search);
- go.argv=['player',...(params.get('cue-events')==='1'?['-cue-events']:[]),...params.getAll('captions').flatMap(url=>['-captions',url]),params.get('source') || 'demo.mp4'];
+ go.argv=['player',...(params.get('cue-events')==='1'?['--cue-events']:[]),...params.getAll('captions').flatMap(url=>['--captions',url]),params.get('source') || 'demo.mp4'];
  const {instance}=await WebAssembly.instantiateStreaming(fetch('app.wasm'),go.importObject);
  const running=go.run(instance);
  booba.connectWasm();booba.focus();

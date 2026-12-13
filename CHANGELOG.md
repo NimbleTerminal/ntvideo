@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## Unreleased (2026-12-13)
+
+ * **Upstream Bubble Tea v2.3.0 and Booba v0.14.0:**
+   * Build directly against upstream `charm.land/bubbletea/v2` v2.3.0 (`GOOS=js GOARCH=wasm` supported upstream) and drop the `neomantra/bubbletea/v2` `replace` directive from both modules.
+   * Upgrade `examples/player` to `nimbleterminal.dev/booba` v0.14.0, switch `examples/player` and `cmd/ntvideo-assets` argument parsing to `github.com/spf13/pflag` (preserving legacy single-dash options), export browser runtime assets and notices via `go tool booba-assets --no-index`, and support `?renderer=` URL selection in the browser demo.
+ * **`uv.Drawable` compositing and Sixel / iTerm2 `tea.View.Images` support:**
+   * Implement `uv.Drawable` (`Model.Draw`) on `*Model` for direct compositing onto `uv.Screen` and `lipgloss.Canvas` while preserving underlying cell background colors across Kitty placeholders, glyphs, Sixel/iTerm2 footprints, plain captions, placeholders, and the scrubber row.
+   * Add opt-in `WithTeaImages`, `Model.TeaImages`, and `Model.TeaImagesAt` (backed by `ntpicture` v0.3.2-0.20261213232530-5f25c959b63e) for high-resolution Sixel and iTerm2 playback via `tea.View.Images` when Kitty graphics are unavailable, with automatic `CaptionRenderPlain` cutouts, `sixel`/`iterm2` reporting in `Model.Transport()`, and `--render kitty|sixel|iterm2` protocol overrides in `examples/player`.
+ * **Dependencies and confinement (`ntmediabox` v0.3.0 / `ntconfine` v0.4.0):**
+   * Update `ntpicture` to v0.3.2-0.20261213232530-5f25c959b63e, `ntmediabox` to v0.3.0, `ntconfine` to v0.4.0, `x/ansi` to v0.12.0, `ultraviolet`, `go-runewidth` to v0.0.33, `golang.org/x/image` to v0.49.0, and `golang.org/x/sys` to v0.51.0. Existing public API signatures are unchanged.
+   * Drain late worker stderr via `ntconfine.Helper.Wait` when a confined worker connection closes with initially empty stderr diagnostics, and preserve `Dir` and `WaitDelay` from `ntmediabox.Command` in confined headless tool execution.
+
 ## v0.6.0 (2026-11-15)
 
  * **Subtitle timeline, cursor, auto-detection, and confined parsing:**

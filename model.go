@@ -65,7 +65,7 @@ func New(options ...Option) *Model {
 	c.bounds = normalize(c.bounds)
 	id := nextID.Add(1)
 	m := &Model{id: id, cfg: c, visible: true, dom: Capabilities().DOM, engine: &engine{cfg: c}, status: Status{State: Idle, Volume: c.volume, Muted: c.muted}}
-	m.pic = ntpicture.New(ntpicture.Options{Session: c.session, NextID: c.nextID, AutoMode: true, StableID: true, Render: ntpicture.Config{Fit: c.fit.pictureFit(), KittyMedium: c.kittyMedium, MaxRasterPixels: 960 * 540}})
+	m.pic = ntpicture.New(ntpicture.Options{Session: c.session, NextID: c.nextID, AutoMode: true, TeaImages: c.teaImages, StableID: true, Render: ntpicture.Config{Fit: c.fit.pictureFit(), KittyMedium: c.kittyMedium, MaxRasterPixels: 960 * 540}})
 	if !m.dom {
 		m.pictureCommands = append(m.pictureCommands, m.applyRenderMode())
 	}
@@ -333,7 +333,11 @@ func (m *Model) Update(msg tea.Msg) (cmd tea.Cmd) {
 		return tea.Batch(pictureCmd, event, cmd)
 	case ntpicture.PresentedMsg:
 		if msg.Owner == m.pic && msg.Generation == m.pic.Status().Generation {
-			m.transport = kittyTransport(m.pic.Status())
+			if m.pic.Mode() == ntpicture.PictureKitty {
+				m.transport = kittyTransport(m.pic.Status())
+			} else {
+				m.transport = ""
+			}
 			if m.hasMediaGen && msg.Generation >= m.mediaGen && m.cfg.source.URL != "" {
 				m.ready = true
 			}
@@ -361,19 +365,32 @@ func (m *Model) Update(msg tea.Msg) (cmd tea.Cmd) {
 }
 
 // Transport names how frames reach the terminal: "dom" for the browser video
-// element, "glyph" for half-blocks, "kitty" once Kitty graphics are selected, and
-// "kitty/shm", "kitty/png", or "kitty/rgba" after a Kitty frame reports the medium
-// it actually used. See WithKittyMedium.
+// element, "glyph" for half-blocks, "sixel" or "iterm2" when Bubble Tea
+// View.Images graphics are active (see WithTeaImages), "kitty" once Kitty
+// graphics are selected, and "kitty/shm", "kitty/png", or "kitty/rgba" after a
+// Kitty frame reports the medium it actually used. See WithKittyMedium.
 func (m *Model) Transport() string {
-	switch {
-	case m.dom:
+	if m.dom {
 		return "dom"
-	case m.pic.Mode() != ntpicture.PictureKitty:
-		return "glyph"
-	case m.transport != "":
-		return m.transport
 	}
-	return "kitty"
+	switch m.pic.Mode() {
+	case ntpicture.PictureTeaImage:
+		switch m.pic.ImageProtocol() {
+		case tea.ImageProtocolSixel:
+			return "sixel"
+		case tea.ImageProtocolITerm2:
+			return "iterm2"
+		default:
+			return "tea"
+		}
+	case ntpicture.PictureKitty:
+		if m.transport != "" {
+			return m.transport
+		}
+		return "kitty"
+	default:
+		return "glyph"
+	}
 }
 func kittyTransport(frame ntpicture.Status) string {
 	switch {
@@ -414,19 +431,27 @@ func (m *Model) mediaView() string {
 		lines[i] = strings.Repeat(" ", r.Cols)
 	}
 	if !m.dom && m.visible {
-		label := "ntvideo: " + string(m.status.State)
-		if m.status.Err != nil {
-			label = "video unavailable"
-			if errors.Is(m.status.Err, ErrUnsupported) {
-				label = "install mpv to play video"
-			}
-		}
-		if len(label) > r.Cols {
-			label = label[:r.Cols]
-		}
+		label := m.placeholderLabel(r.Cols)
 		lines[0] = label + strings.Repeat(" ", r.Cols-len(label))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (m *Model) placeholderLabel(cols int) string {
+	if cols <= 0 {
+		return ""
+	}
+	label := "ntvideo: " + string(m.status.State)
+	if m.status.Err != nil {
+		label = "video unavailable"
+		if errors.Is(m.status.Err, ErrUnsupported) {
+			label = "install mpv to play video"
+		}
+	}
+	if len(label) > cols {
+		label = label[:cols]
+	}
+	return label
 }
 
 // Release stops media resources without terminal output. It is safe after

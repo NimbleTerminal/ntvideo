@@ -10,7 +10,10 @@ import (
 	"syscall/js"
 )
 
-func run(m tea.Model) error { _, err := wasm.NewProgram(m).Run(); return err }
+func run(m tea.Model, opts ...tea.ProgramOption) error {
+	_, err := wasm.NewProgram(m, opts...).Run()
+	return err
+}
 
 func reportCue(event ntvideo.CaptionCueMsg) {
 	data, _ := json.Marshal(event)

@@ -2,33 +2,48 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/spf13/pflag"
 
 	"nimbleterminal.dev/ntvideo/web"
 )
 
 func run(args []string, out io.Writer) error {
-	var dir string
-	force := false
-	for _, arg := range args {
-		switch arg {
-		case "--force", "-force":
-			force = true
-		default:
-			if strings.HasPrefix(arg, "-") || dir != "" {
-				return fmt.Errorf("usage: ntvideo-assets DIR [--force]")
-			}
-			dir = arg
+	flags := pflag.NewFlagSet("ntvideo-assets", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	force := flags.BoolP("force", "f", false, "overwrite existing exported assets")
+	flags.Usage = func() {
+		fmt.Fprintln(out, "usage: ntvideo-assets [--force] DIR")
+		flags.SetOutput(out)
+		flags.PrintDefaults()
+		flags.SetOutput(io.Discard)
+	}
+	normalized := make([]string, len(args))
+	copy(normalized, args)
+	for i, arg := range normalized {
+		if arg == "--" {
+			break
+		}
+		if arg == "-force" || arg == "-help" {
+			normalized[i] = "-" + arg
 		}
 	}
-	if dir == "" {
-		return fmt.Errorf("usage: ntvideo-assets DIR [--force]")
+	if err := flags.Parse(normalized); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return fmt.Errorf("usage: ntvideo-assets [--force] DIR: %w", err)
 	}
+	if flags.NArg() != 1 || flags.Arg(0) == "" {
+		return fmt.Errorf("usage: ntvideo-assets [--force] DIR")
+	}
+	dir := flags.Arg(0)
 	return fs.WalkDir(web.Assets, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -44,7 +59,7 @@ func run(args []string, out io.Writer) error {
 		if err = os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			return err
 		}
-		written, err := publishAsset(dest, force, func(w io.Writer) error {
+		written, err := publishAsset(dest, *force, func(w io.Writer) error {
 			_, err := w.Write(data)
 			return err
 		})

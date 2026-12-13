@@ -79,12 +79,30 @@ func TestExportAndOverwritePolicy(t *testing.T) {
 	if !bytes.Equal(data, original) {
 		t.Fatal("force did not refresh asset")
 	}
+	if err = os.WriteFile(path, []byte("short flag"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = run([]string{"-f", dir}, &out); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	if !bytes.Equal(data, original) {
+		t.Fatal("-f did not refresh asset")
+	}
+	var helpOut bytes.Buffer
+	if err = run([]string{"--help"}, &helpOut); err != nil || !strings.Contains(helpOut.String(), "--force") {
+		t.Fatalf("unexpected --help output: err=%v out=%q", err, helpOut.String())
+	}
 }
 func TestExportErrors(t *testing.T) {
-	for _, args := range [][]string{nil, {"--bad"}, {"a", "b"}} {
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{nil, {""}, {"--force", ""}, {"-f", ""}, {"--bad"}, {"a", "b"}} {
 		if err := run(args, &bytes.Buffer{}); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
+	}
+	if _, err := os.Stat("ntvideo"); !os.IsNotExist(err) {
+		t.Fatalf("empty destination wrote into working directory: err=%v", err)
 	}
 	path := filepath.Join(t.TempDir(), "file")
 	os.WriteFile(path, []byte("file"), 0600)

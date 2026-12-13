@@ -6,13 +6,13 @@ import (
 )
 
 // RenderMode selects native terminal presentation. Browsers always use their
-// HTML video surface. Raster uses glyphs until Kitty graphics support is confirmed.
+// HTML video surface. Raster uses glyphs until graphics support is confirmed.
 type RenderMode int8
 
 const (
-	RenderAuto   RenderMode = iota // Detect Kitty graphics; otherwise use half-block glyphs.
+	RenderAuto   RenderMode = iota // Detect Kitty graphics (or Sixel/iTerm2 with WithTeaImages); otherwise use half-block glyphs.
 	RenderGlyph                    // Always use ANSI half-block glyphs.
-	RenderRaster                   // Prefer Kitty raster graphics, waiting for detection if needed.
+	RenderRaster                   // Prefer raster graphics (Kitty, or Sixel/iTerm2 with WithTeaImages), waiting for detection if needed.
 )
 
 func normalizeRenderMode(mode RenderMode) RenderMode {
@@ -69,8 +69,14 @@ func (m *Model) SetRenderMode(mode RenderMode) tea.Cmd {
 // an old notification must never override a newer capability or user choice.
 func (m *Model) applyRenderMode() tea.Cmd {
 	mode := m.cfg.renderMode.pictureMode()
-	if m.cfg.renderMode == RenderRaster && m.pic.KittySupported() != ntpicture.KittyCapabilitySupported {
-		mode = ntpicture.PictureGlyph
+	if m.cfg.renderMode == RenderRaster {
+		mode = m.pic.TerminalState().PreferredMode(m.cfg.teaImages)
+	}
+	if mode == ntpicture.PictureAuto {
+		if m.pic.AutoMode() {
+			return nil
+		}
+		return m.pic.SetMode(ntpicture.PictureAuto)
 	}
 	if mode == m.pic.Mode() && !m.pic.AutoMode() {
 		return nil

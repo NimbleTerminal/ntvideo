@@ -122,25 +122,45 @@ func captionPlainText(text string) string {
 	return strings.TrimSpace(text)
 }
 
-// Replacing cells also removes their Kitty placeholders. Untouched cells keep
-// their original image IDs and row/column diacritics; never recolor those cells.
-func overlayCaptions(video, text string, width, height int) string {
+type captionSpan struct {
+	x, y, width int
+	text        string
+}
+
+func captionOverlaySpans(text string, width, height int) []captionSpan {
 	text = captionPlainText(text)
 	if text == "" || width < 3 || height < 1 {
-		return video
+		return nil
 	}
 	wrapped := strings.Split(ansi.Hardwrap(text, width-2, true), "\n")
 	wrapped = wrapped[:min(len(wrapped), min(3, height))]
+	spans := make([]captionSpan, len(wrapped))
+	for i, line := range wrapped {
+		padded := " " + strings.TrimSpace(line) + " "
+		w := ansi.StringWidth(padded)
+		spans[i] = captionSpan{
+			x:     (width - w) / 2,
+			y:     height - len(wrapped) + i,
+			width: w,
+			text:  padded,
+		}
+	}
+	return spans
+}
+
+// Replacing cells also removes their Kitty placeholders. Untouched cells keep
+// their original image IDs and row/column diacritics; never recolor those cells.
+func overlayCaptions(video, text string, width, height int) string {
+	spans := captionOverlaySpans(text, width, height)
+	if len(spans) == 0 {
+		return video
+	}
 	lines := strings.Split(video, "\n")
 	if len(lines) < height {
 		return video
 	}
-	for i, line := range wrapped {
-		line = " " + strings.TrimSpace(line) + " "
-		w := ansi.StringWidth(line)
-		x := (width - w) / 2
-		y := height - len(wrapped) + i
-		lines[y] = ansi.Cut(lines[y], 0, x) + "\x1b[0;97;40m" + line + "\x1b[0m" + ansi.Cut(lines[y], x+w, width)
+	for _, sp := range spans {
+		lines[sp.y] = ansi.Cut(lines[sp.y], 0, sp.x) + "\x1b[0;97;40m" + sp.text + "\x1b[0m" + ansi.Cut(lines[sp.y], sp.x+sp.width, width)
 	}
 	return strings.Join(lines, "\n")
 }

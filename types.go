@@ -98,6 +98,7 @@ type config struct {
 	z                             int
 	poster                        image.Image
 	kittyMedium                   ntpicture.KittyMedium
+	teaImages                     bool
 	session                       *ntpicture.TerminalSession
 	nextID                        func() (int, error)
 	libraryPath                   string
@@ -131,6 +132,13 @@ func WithZIndex(z int) Option           { return func(c *config) { c.z = z } }
 // transmission unless the terminal answers its shared-memory probe. Pass
 // ntpicture.KittyMediumDirect to always stream frames through the tty.
 func WithKittyMedium(m ntpicture.KittyMedium) Option { return func(c *config) { c.kittyMedium = m } }
+
+// WithTeaImages lets native auto and raster rendering select Sixel or iTerm2
+// inline graphics through Bubble Tea's tea.View.Images when Kitty graphics are
+// unavailable and Bubble Tea's ImageSupportMsg reports Sixel or iTerm2 support.
+// When enabled, append Model.TeaImages (or Model.TeaImagesAt) to tea.View.Images.
+// It has no effect on browser DOM playback.
+func WithTeaImages(enabled bool) Option { return func(c *config) { c.teaImages = enabled } }
 func cloneSource(s Source) Source {
 	if s.Captions == nil {
 		return s

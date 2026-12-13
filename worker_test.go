@@ -635,6 +635,29 @@ func TestWorkerConnDiagnosticsPreserveEOF(t *testing.T) {
 			t.Fatalf("missing trimmed diagnostics: %v", err)
 		}
 	}
+
+	// Verify wait drains late stderr when the socket closes before os/exec finishes copying stderr.
+	a, b := net.Pipe()
+	drained := false
+	c := &workerConn{
+		ReadWriteCloser: a,
+		stderr: func() string {
+			if drained {
+				return "sandbox denied open\n"
+			}
+			return ""
+		},
+		wait: func(context.Context) (*os.ProcessState, error) {
+			drained = true
+			return nil, nil
+		},
+	}
+	_ = b.Close()
+	_, err := c.Read(make([]byte, 1))
+	_ = c.Close()
+	if !errors.Is(err, io.EOF) || !strings.HasSuffix(err.Error(), "worker stderr: sandbox denied open") {
+		t.Fatalf("wait did not drain late stderr: %v", err)
+	}
 }
 
 func TestWorkerPolicySystemConfig(t *testing.T) {

@@ -9,4 +9,7 @@ import (
 
 func reportCue(ntvideo.CaptionCueMsg) {} // Native demo reports the count in its header.
 
-func run(m tea.Model) error { _, err := tea.NewProgram(m).Run(); return err }
+func run(m tea.Model, opts ...tea.ProgramOption) error {
+	_, err := tea.NewProgram(m, opts...).Run()
+	return err
+}

@@ -226,7 +226,7 @@ func ParseCueTimelineConfined(ctx context.Context, r io.Reader, format CueFormat
 	if err != nil {
 		return nil, err
 	}
-	conn := &workerConn{ReadWriteCloser: h.Conn, stderr: h.Stderr}
+	conn := &workerConn{ReadWriteCloser: h.Conn, stderr: h.Stderr, wait: h.Wait}
 	var once sync.Once
 	closeHelper := func() {
 		once.Do(func() {

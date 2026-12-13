@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"image"
+	"image/color"
 	"math"
+	"nimbleterminal.dev/ntpicture"
 	"nimbleterminal.dev/ntvideo"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -123,6 +128,171 @@ func TestRenderKeyCyclesModesWithoutChangingLayout(t *testing.T) {
 		m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 		if m.v.RenderMode() != want || m.v.Bounds() != bounds {
 			t.Fatal("render key changed layout or selected wrong mode")
+		}
+	}
+}
+
+func solidPoster() image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			img.SetRGBA(x, y, color.RGBA{R: 120, G: 180, B: 220, A: 255})
+		}
+	}
+	return img
+}
+
+func driveModel(m *model, cmd tea.Cmd, depth int) {
+	if cmd == nil || depth <= 0 {
+		return
+	}
+	msg := cmd()
+	if msg == nil {
+		return
+	}
+	rv := reflect.ValueOf(msg)
+	if rv.Kind() == reflect.Slice {
+		for i := range rv.Len() {
+			if sub, ok := rv.Index(i).Interface().(tea.Cmd); ok {
+				driveModel(m, sub, depth)
+			}
+		}
+		return
+	}
+	switch msg.(type) {
+	case tea.RawMsg, ntvideo.EventMsg:
+		return
+	}
+	if reflect.TypeOf(msg).Name() == "wakeMsg" {
+		return
+	}
+	_, next := m.Update(msg)
+	driveModel(m, next, depth-1)
+}
+
+func TestPlayerViewPopulatesTeaImagesWhenSupported(t *testing.T) {
+	if ntvideo.Capabilities().DOM {
+		t.Skip("browser player uses DOM video surface")
+	}
+	session := ntpicture.NewTerminalSession(ntpicture.TerminalOptions{
+		Kitty:         ntpicture.KittyCapabilityUnsupported,
+		SharedMemory:  ntpicture.KittyCapabilityUnsupported,
+		ImageProtocol: tea.ImageProtocolSixel,
+	})
+	defer session.Close()
+
+	v := ntvideo.New(
+		ntvideo.WithTerminalSession(session),
+		ntvideo.WithTeaImages(true),
+		ntvideo.WithScrubber(true),
+		ntvideo.WithPoster(solidPoster()),
+	)
+	m := &model{v: v, expanded: true}
+	defer m.v.Close()
+
+	_, cmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	driveModel(m, tea.Batch(m.Init(), cmd), 8)
+
+	view := m.View()
+	if len(view.Images) != 1 || m.v.Transport() != "sixel" {
+		t.Fatalf("expected Sixel View.Images in player view, got transport=%q images=%+v", m.v.Transport(), view.Images)
+	}
+	// Opening the caption menu hides the video and omits View.Images.
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'C', Text: "C"})
+	driveModel(m, cmd, 8)
+	if len(m.View().Images) != 0 {
+		t.Fatal("caption menu should not retain video overlay images")
+	}
+}
+
+func TestParseRenderFlagProtocols(t *testing.T) {
+	if ntvideo.Capabilities().DOM {
+		t.Skip("native render flags do not apply to DOM backend")
+	}
+	if _, _, _, _, err := parseRenderFlag("bogus"); err == nil {
+		t.Fatal("expected error for invalid -render flag")
+	}
+	for _, tc := range []struct {
+		flag          string
+		wantMode      ntvideo.RenderMode
+		wantTransport string
+		wantTeaImages int
+		wantProgOpts  int
+	}{
+		{"glyph", ntvideo.RenderGlyph, "glyph", 0, 0},
+		{"kitty", ntvideo.RenderRaster, "kitty/png", 0, 0},
+		{"sixel", ntvideo.RenderRaster, "sixel", 1, 1},
+		{"iterm2", ntvideo.RenderRaster, "iterm2", 1, 1},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			mode, teaImages, session, progOpts, err := parseRenderFlag(tc.flag)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if session != nil {
+				defer session.Close()
+			}
+			if mode != tc.wantMode || len(progOpts) != tc.wantProgOpts {
+				t.Fatalf("parseRenderFlag(%q): mode=%v progOpts=%d", tc.flag, mode, len(progOpts))
+			}
+			opts := []ntvideo.Option{
+				ntvideo.WithRenderMode(mode),
+				ntvideo.WithTeaImages(teaImages),
+				ntvideo.WithKittyMedium(ntpicture.KittyMediumDirect),
+				ntvideo.WithScrubber(true),
+				ntvideo.WithPoster(solidPoster()),
+			}
+			if session != nil {
+				opts = append(opts, ntvideo.WithTerminalSession(session))
+			}
+			v := ntvideo.New(opts...)
+			m := &model{v: v, expanded: true}
+			defer m.v.Close()
+
+			_, cmd := m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+			driveModel(m, tea.Batch(m.Init(), cmd), 8)
+
+			if got := m.v.Transport(); got != tc.wantTransport {
+				t.Fatalf("Transport() = %q, want %q", got, tc.wantTransport)
+			}
+			if got := len(m.View().Images); got != tc.wantTeaImages {
+				t.Fatalf("len(View().Images) = %d, want %d", got, tc.wantTeaImages)
+			}
+		})
+	}
+}
+
+func TestParsePlayerArgsPflagAndLegacySingleDash(t *testing.T) {
+	// POSIX long, shorthand, interspersed positional arg, and comma-containing caption paths.
+	got, err := parsePlayerArgs([]string{"clip.mp4", "--render", "sixel", "--caption-render=text", "--cue-events", "-c", "a,1.srt", "--captions", "b.vtt"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.source != "clip.mp4" || got.render != "sixel" || got.captionRender != "text" || !got.cueEvents || len(got.captions) != 2 || got.captions[0].Source != "a,1.srt" || got.captions[1].Source != "b.vtt" {
+		t.Fatalf("unexpected POSIX parse result: %+v", got)
+	}
+
+	// Legacy single-dash long flags remain accepted.
+	legacy, err := parsePlayerArgs([]string{"-render", "iterm2", "-caption-render", "text", "-cue-events", "-captions", "en.vtt", "movie.mp4"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.source != "movie.mp4" || legacy.render != "iterm2" || legacy.captionRender != "text" || !legacy.cueEvents || len(legacy.captions) != 1 || legacy.captions[0].Source != "en.vtt" {
+		t.Fatalf("unexpected legacy single-dash parse result: %+v", legacy)
+	}
+
+	// --help and -help print usage and report help without an error.
+	for _, h := range []string{"--help", "-h", "-help"} {
+		var buf bytes.Buffer
+		res, err := parsePlayerArgs([]string{h}, &buf)
+		if err != nil || !res.help || !strings.Contains(buf.String(), "--render") {
+			t.Fatalf("%s: res=%+v err=%v out=%q", h, res, err, buf.String())
+		}
+	}
+
+	for _, bad := range [][]string{{"--unknown"}, {"--caption-render", "bogus"}, {"a.mp4", "b.mp4"}} {
+		if _, err := parsePlayerArgs(bad, &bytes.Buffer{}); err == nil {
+			t.Fatalf("expected error for %v", bad)
 		}
 	}
 }

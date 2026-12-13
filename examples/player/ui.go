@@ -290,6 +290,7 @@ func (m *model) View() tea.View {
 		lines[i] = indent + lines[i]
 	}
 	v := tea.NewView(strings.Repeat("\n", p.y) + strings.Join(lines, "\n"))
+	v.Images = m.v.TeaImages()
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	return v

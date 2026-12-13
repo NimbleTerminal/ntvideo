@@ -97,7 +97,8 @@ test('Booba host measures CSS cells and follows movement, resize, scrollback and
  visible=false;paint();assert.ok(root.hidden);visible=true;
  canvas.isConnected=false;paint();assert.ok(root.hidden);canvas.isConnected=true;
  terminal.term.rows=0;paint();assert.ok(root.hidden);terminal.term.rows=20;
- terminal.term=null;paint();assert.ok(root.hidden);
+ const underlying=terminal.term;terminal.term=undefined;terminal.terminal=underlying;paint();assert.equal(root.hidden,false);
+ terminal.terminal=null;paint();assert.ok(root.hidden);
  unregister();assert.ok(root.removed);assert.equal(frames.size,0);
 });
 

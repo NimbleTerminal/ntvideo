@@ -32,7 +32,7 @@ The component follows `ntpicture.Picture`'s pointer-mutating convention:
 
 - Return `v.Init()` from the parent model's `Init`.
 - Forward **every** Bubble Tea message to `v.Update(msg)` and run its returned command.
-- Compose `v.View()` into the parent's `tea.View.Content`.
+- Compose `v.View()` into the parent's `tea.View.Content` (or draw directly onto a `uv.Screen` / `lipgloss.Canvas` with `v.Draw(scr, area)`). When `WithTeaImages(true)` is enabled for Sixel/iTerm2 fallback, also append `v.TeaImages()` to `tea.View.Images`.
 - Call `v.Play()`, `v.Pause()`, `v.Seek(duration)`, `v.SetVolume(0.5)`, or
   `v.SetMuted(true)` on the Tea event loop. They queue work in call order; they
   need no returned command. State is asynchronous: read `v.Status()` or consume
@@ -73,23 +73,36 @@ native controls are enabled by default; hosts can opt out as described below.
 
 ## Glyph or raster rendering
 
-Native rendering defaults to `auto`: Kitty raster graphics when detected,
-otherwise ANSI half-block glyphs. Choose a mode on startup:
+Native rendering defaults to `auto`: Kitty raster graphics when detected (or
+Sixel / iTerm2 inline graphics via `tea.View.Images` when `WithTeaImages(true)`
+is enabled), otherwise ANSI half-block glyphs. Choose a mode on startup:
 
 ```sh
-task video -- -render glyph '/path/to/video.mp4'
-task video -- -render raster '/path/to/video.ogg'
+task video -- --render glyph '/path/to/video.mp4'
+task video -- --render raster '/path/to/video.ogg'
+task video -- --render sixel '/path/to/video.mp4'
+task video -- --render iterm2 '/path/to/video.mp4'
 ```
 
+`--render` (`-r`) accepts `auto` (default), `glyph`, `raster` (best detected graphics
+protocol), or an explicit protocol override (`kitty`, `sixel`, or `iterm2`);
+single-dash options remain accepted.
 Press **r** in the native player to cycle auto → glyph → raster. Raster requires
-a Kitty-graphics-compatible terminal. While detection is pending, video stays
+a Kitty-, Sixel-, or iTerm2-graphics-compatible terminal (Sixel and iTerm2
+require `WithTeaImages(true)`, which the example enables). While detection is pending, video stays
 in glyph mode and switches automatically when support is confirmed. Unsupported
 terminals keep glyph playback without a playback error. The status shows the requested mode and
 active transport. Switching also redraws a paused frame.
 
 Hosts can use `WithRenderMode(ntvideo.RenderGlyph)` at construction, or return
 `v.SetRenderMode(ntvideo.RenderRaster)` from Update. `RenderAuto` restores
-detection. These options affect native terminals; browsers use HTML video.
+detection. Pass `WithTeaImages(true)` and append `v.TeaImages(occluders...)` (or
+`v.TeaImagesAt(x, y, occluders...)`) to `tea.View.Images` to render high-resolution
+Sixel or iTerm2 frames on terminals without Kitty graphics; built-in plain
+captions are clipped out automatically alongside any modal/dialog occluders.
+`*Model` also implements `uv.Drawable` (`Draw(scr uv.Screen, area uv.Rectangle)`)
+to composite directly onto `uv.Screen` and `lipgloss.Canvas` while preserving
+underlying cell backgrounds. These options affect native terminals; browsers use HTML video.
 
 Use `WithFrameTransform(func(image.Image, time.Duration) image.Image)` to process
 decoded native frames before glyph conversion or Kitty encoding. The timestamp
@@ -359,8 +372,8 @@ tty. That skips a PNG encode of roughly 14 ms per 960×540 frame and hundreds of
 kilobytes of stream bandwidth. Terminals without shared memory, remote sessions,
 and sandboxes that cannot share a namespace fall back to direct PNG frames
 automatically. The player status line shows the active transport, which
-`Model.Transport()` also reports (`kitty/shm`, `kitty/png`, `glyph`, `dom`).
-`WithKittyMedium(ntpicture.KittyMediumDirect)` forces direct transmission.
+`Model.Transport()` also reports (`kitty/shm`, `kitty/png`, `kitty/rgba`, `sixel`, `iterm2`, `glyph`, `dom`).
+`WithKittyMedium(ntpicture.KittyMediumDirect)` forces direct transmission. The example enables `WithTeaImages(true)` so Sixel and iTerm2 terminals render raster frames automatically.
 
 No build tag, C compiler, mpv headers, or pkg-config is required. The loader
 searches for libmpv's platform library names (and standard Homebrew paths on
@@ -402,17 +415,12 @@ The example uses this mode: click the terminal and press Space to play/pause,
 or use its terminal controls. Autoplay and programmatic play can be rejected by
 browser policy; rejection is reported through `Status.Err`.
 
-The build copies Booba's (`nimbleterminal.dev/booba`) pinned browser assets from
-its Go module cache, including the ntwebterm runtime. The library does not depend
-on Booba. The example's separate module does.
-Upstream Bubble Tea v2 currently lacks the required js/wasm platform files; this
-repository and Booba use the same fork. **Downstream WASM applications must
-include this replacement in their own go.mod**, because Go does not inherit
-replacements from dependencies:
-
-```go
-replace charm.land/bubbletea/v2 => github.com/neomantra/bubbletea/v2 v2.0.0-20261020122444-536722b0bdb6
-```
+The build exports Booba's (`nimbleterminal.dev/booba`) pinned browser assets,
+including `wasm_exec.js`, the `ntwebterm` runtime, and third-party notices, with
+`go tool booba-assets --no-index dist`. The library does not depend on Booba; the
+example's separate module does. Upstream `charm.land/bubbletea/v2` (v2.3.0+)
+supports `js/wasm` directly, so no `bubbletea` `replace` directive is needed in
+`go.mod`.
 
 Publish the browser module without depending on the player or Booba:
 
@@ -468,7 +476,7 @@ Opening the menu pauses and hides video; closing it does not resume playback.
 Supply external captions explicitly, or select embedded native subtitle tracks:
 
 ```sh
-task video -- -captions '/path/to/english.vtt' -captions '/path/to/spanish.srt' '/path/to/movie.mp4'
+task video -- --captions '/path/to/english.vtt' --captions '/path/to/spanish.srt' '/path/to/movie.mp4'
 ```
 
 For the browser example, use
@@ -481,7 +489,7 @@ plain terminal text over the video, independently of the video's **r** rendering
 mode. Start with terminal text using:
 
 ```sh
-task video -- -caption-render text -captions '/path/to/subtitles.srt' '/path/to/movie.mp4'
+task video -- --caption-render text --captions '/path/to/subtitles.srt' '/path/to/movie.mp4'
 ```
 
 The text overlay uses up to three centered, wrapped lines with a black background
@@ -570,7 +578,7 @@ Browser events use loaded text-track cues; browser access rules still apply.
 In-place edits to already loaded browser cues are not tracked; reload the source
 to replace its timeline. Both backends sanitize and bound event text.
 
-Try `task video -- -cue-events -captions subtitles.srt movie.mp4` to show the
+Try `task video -- --cue-events --captions subtitles.srt movie.mp4` to show the
 event count in the demo header. The browser demo accepts `&cue-events=1` and also
 logs the events to its developer console. These counts include enters and exits,
 including seeks and track changes. Merely enabling events does not enable captions.

@@ -1,5 +1,13 @@
 # Migration guide
 
+## Unreleased
+
+Existing public API signatures are unchanged. Dependency upgrades and new cell-buffer / Sixel / iTerm2 presentation hooks are additive:
+
+- **Remove the Bubble Tea WASM `replace` directive:** `ntvideo`, `ntpicture` (`v0.3.2-0.20261213232530-5f25c959b63e`), and `booba` (`v0.14.0`) now build directly against upstream `charm.land/bubbletea/v2` (`v2.3.0+`), which supports `GOOS=js GOARCH=wasm`. Remove any `replace charm.land/bubbletea/v2 => github.com/neomantra/bubbletea/v2 ...` directive from consuming `go.mod` files, upgrade `nimbleterminal.dev/booba` to `v0.14.0+`, rebuild WASM, and refresh browser assets together (`go tool booba-assets --no-index dist` and `go tool ntvideo-assets dist --force`).
+- **Cell-buffer `Draw` and Sixel / iTerm2 `TeaImages`:** `*Model` now implements `uv.Drawable` (`Draw(scr uv.Screen, area uv.Rectangle)`) for direct compositing onto `uv.Screen` and `lipgloss.Canvas` while preserving destination cell backgrounds. Hosts can opt into high-resolution Sixel and iTerm2 playback on terminals without Kitty graphics by passing `WithTeaImages(true)` and appending `v.TeaImages(occluders...)` (or `v.TeaImagesAt(x, y, occluders...)`) to `tea.View.Images`; built-in `CaptionRenderPlain` boxes are clipped out automatically, and `Model.Transport()` reports `"sixel"` or `"iterm2"`. Existing hosts that only call `v.View()` keep Kitty or half-block glyph rendering unchanged. Keep forwarding all Bubble Tea messages (including `tea.ImageSupportMsg`, `uv.PixelSizeEvent`, and `tea.WindowSizeMsg`) to `v.Update`.
+- **Confinement updates (`ntmediabox` `v0.3.0` / `ntconfine` `v0.4.0`):** Linux hosts using `WithWorker` or `HeadlessOptions.Sandbox` must rebuild and ship `ntconfine-stage` (`v0.4.0`) alongside the host binary (`ntconfine` `v0.3+` rejects unknown `StageSpec` fields and tightens Linux seccomp/Landlock and macOS Seatbelt enforcement, including automatic macOS host environment hiding).
+
 ## Upgrading to v0.6.0
 
 Existing public API signatures are unchanged. New cue-timeline, overlay, caption-mode, and `Player` capabilities are additive:
@@ -133,8 +141,8 @@ layout, and hide video when a modal covers it.
 
 Relative and host-created blob URLs work directly. The host must revoke blob
 URLs after closing the video or replacing its source; ntvideo does not revoke
-them. Copy the Bubble Tea WASM replacement from the [README](README.md#browser-example)
-into the host's module: dependency replacements are not inherited by Go.
+them. (From Bubble Tea v2.3.0 and Booba v0.14.0 onward, upstream `charm.land/bubbletea/v2`
+supports `js/wasm` directly and no `replace` directive is needed in `go.mod`.)
 
 ## Check the migration
 

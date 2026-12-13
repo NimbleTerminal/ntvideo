@@ -124,7 +124,7 @@ func defaultWorkerStarter(cfg config, mediaDir, resolvedVideo string) (io.ReadWr
 	if err != nil {
 		return nil, nil, err
 	}
-	return &workerConn{ReadWriteCloser: h.Conn, stderr: h.Stderr}, h.Close, nil
+	return &workerConn{ReadWriteCloser: h.Conn, stderr: h.Stderr, wait: h.Wait}, h.Close, nil
 }
 
 // workerPolicy adds only the system configuration file used by macOS
@@ -145,12 +145,20 @@ func workerPolicy(workerPath, mediaDir, resolvedVideo, libraryPath string) ntmed
 type workerConn struct {
 	io.ReadWriteCloser
 	stderr func() string
+	wait   func(context.Context) (*os.ProcessState, error)
 }
 
 func (c *workerConn) Read(p []byte) (int, error) {
 	n, err := c.ReadWriteCloser.Read(p)
 	if err != nil {
-		if detail := strings.TrimSpace(c.stderr()); detail != "" {
+		detail := strings.TrimSpace(c.stderr())
+		if detail == "" && c.wait != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			_, _ = c.wait(ctx)
+			cancel()
+			detail = strings.TrimSpace(c.stderr())
+		}
+		if detail != "" {
 			err = fmt.Errorf("%w; worker stderr: %s", err, detail)
 		}
 	}

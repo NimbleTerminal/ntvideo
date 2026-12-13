@@ -20,7 +20,7 @@ export function registerBoobaHost(id, terminal) {
   return registerHost(id, () => {
     const container = terminal.container;
     const canvas = container?.querySelector('canvas');
-    const t = terminal.term;
+    const t = terminal.terminal ?? terminal.term;
     if (!canvas || !t || !(t.cols > 0) || !(t.rows > 0)) return null;
     const r = canvas.getBoundingClientRect();
     const c = container.getBoundingClientRect();

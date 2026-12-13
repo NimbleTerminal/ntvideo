@@ -39,8 +39,10 @@ func (o HeadlessOptions) runTool(ctx context.Context, path, name string, maxOutp
 	// context support by constructing a CommandContext with the confined argv.
 	confined := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
 	confined.Env = cmd.Env
+	confined.Dir = cmd.Dir
 	confined.SysProcAttr = cmd.SysProcAttr
 	confined.ExtraFiles = cmd.ExtraFiles
+	confined.WaitDelay = cmd.WaitDelay
 	confined.Cancel = func() error {
 		ntmediabox.KillHelper(confined.Process.Pid)
 		return nil
