@@ -296,3 +296,43 @@ func TestParsePlayerArgsPflagAndLegacySingleDash(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenSourceResetsStateAndSanitizesDisplayName(t *testing.T) {
+	if got := sanitizeDisplayName("C:\\clips\\\x1b[31mmy\r\n\u202evideo.mp4\x1b[0m"); got != "my  video.mp4" {
+		t.Fatalf("sanitizeDisplayName = %q, want %q", got, "my  video.mp4")
+	}
+	if got := sanitizeDisplayName(".."); got != "Video" {
+		t.Fatalf("sanitizeDisplayName(..) = %q, want Video", got)
+	}
+
+	m := &model{
+		v:              ntvideo.New(ntvideo.WithScrubber(true)),
+		expanded:       true,
+		source:         "demo.mp4",
+		captionMenu:    true,
+		captionCursor:  2,
+		lastCaption:    "1",
+		desiredCaption: "1",
+		captionPending: true,
+		cueEvents:      true,
+		cueCount:       7,
+	}
+	defer m.v.Close()
+	_, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	_ = m.v.SetVisible(false)
+
+	// Empty URL is ignored.
+	_, _ = m.Update(openSourceMsg{name: "ignored.mp4"})
+	if m.source != "demo.mp4" || !m.captionMenu || m.cueCount != 7 {
+		t.Fatalf("empty openSourceMsg mutated state: %+v", m)
+	}
+
+	_, cmd := m.Update(openSourceMsg{url: "blob:https://example.test/id", name: "local\nclip.mp4"})
+	driveModel(m, cmd, 4)
+	if m.source != "local\nclip.mp4" || m.captionMenu || m.captionPending || m.lastCaption != "" || m.desiredCaption != "" || m.cueCount != 0 {
+		t.Fatalf("openSourceMsg did not reset state: %+v", m)
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "local clip.mp4") {
+		t.Fatalf("View did not display sanitized opened filename: %q", ansi.Strip(m.View().Content))
+	}
+}

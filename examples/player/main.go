@@ -30,10 +30,34 @@ type model struct {
 	cueCount                                   int
 }
 
+type openSourceMsg struct {
+	url  string
+	name string
+}
+
 func (m *model) Init() tea.Cmd { return m.v.Init() }
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var layout tea.Cmd
 	switch msg := msg.(type) {
+	case openSourceMsg:
+		if msg.url == "" {
+			break
+		}
+		m.source = msg.name
+		if m.source == "" {
+			m.source = msg.url
+		}
+		m.captionChoices = nil
+		m.captionCursor = 0
+		m.lastCaption = ""
+		m.desiredCaption = ""
+		m.captionPending = false
+		m.cueCount = 0
+		if m.captionMenu {
+			m.captionMenu = false
+			layout = m.v.SetVisible(true)
+		}
+		m.v.Load(ntvideo.Source{URL: msg.url})
 	case ntvideo.CaptionCueMsg:
 		if msg.VideoID == m.v.ID() {
 			m.cueCount++
@@ -64,6 +88,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			layout = m.openCaptions()
 		case "f":
 			layout = m.activate("fit")
+		case "o":
+			layout = m.activate("open")
 		case "left":
 			layout = m.activate("back")
 		case "right":

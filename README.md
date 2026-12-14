@@ -396,7 +396,9 @@ node scripts/serve-web.mjs
 The included local server supports byte ranges for seeking. Use another range-capable
 static server if preferred.
 
-Use `?source=https://example.com/movie.mp4` for another source. Server policies,
+Use **Open file…** in the browser header (press **o** / `[ Open ]` in the player, or
+drop a local video file onto the page) to play a local clip without uploading it,
+or pass `?source=https://example.com/movie.mp4` for another URL. Server policies,
 codec support, range requests, and cross-origin caption access must permit that
 source. `Source.URL` also accepts relative same-origin URLs and `blob:` URLs
 created by the host for embedded or dropped files. ntvideo assigns the URL to the

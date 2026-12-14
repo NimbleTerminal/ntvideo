@@ -1,6 +1,7 @@
 import {chromium} from 'playwright';
 import {staticServer} from '../scripts/serve-web.mjs';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -121,8 +122,27 @@ try{
  assert.ok(await page.evaluate(()=>{const v=document.querySelector('video').getBoundingClientRect();return v.right<=innerWidth&&v.bottom<=innerHeight;}));
  // Moving the terminal tests host geometry independently of Tea's layout.
  await page.evaluate(()=>{document.getElementById('terminal').style.marginLeft='50px';});
- await page.waitForTimeout(100);
- assert.ok(await page.evaluate(()=>{const v=document.querySelector('video').getBoundingClientRect(),c=document.querySelector('#terminal canvas').getBoundingClientRect();return Math.abs(v.left+v.width/2-c.left-c.width/2)<12;}));
+ await page.waitForFunction(()=>{const v=document.querySelector('video').getBoundingClientRect(),c=document.querySelector('#terminal canvas').getBoundingClientRect();return Math.abs(v.left+v.width/2-c.left-c.width/2)<12;});
+ // Exercise the demo's Open file… picker, focus return, and host blob cleanup.
+ const [chooser]=await Promise.all([
+   page.waitForEvent('filechooser'),
+   page.locator('#open-file').click(),
+ ]);
+ await chooser.setFiles(join('dist',source));
+ await page.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.src.startsWith('blob:')&&v.readyState>=2;});
+ const openedBlob1=await page.evaluate(()=>document.querySelector('video').src);
+ await page.keyboard.press('Space');
+ await page.waitForFunction(()=>!document.querySelector('video').paused);
+ await page.keyboard.press('Space');
+ await page.waitForFunction(()=>document.querySelector('video').paused);
+ const [tuiChooser]=await Promise.all([
+   page.waitForEvent('filechooser'),
+   page.keyboard.press('o'),
+ ]);
+ await tuiChooser.setFiles({name:'second-local.mp4',mimeType:'video/mp4',buffer:readFileSync(join('dist',source))});
+ await page.waitForFunction(prev=>{const v=document.querySelector('video');return v&&v.src.startsWith('blob:')&&v.src!==prev&&v.readyState>=2;},openedBlob1);
+ const openedBlob2=await page.evaluate(()=>document.querySelector('video').src);
+ await page.waitForFunction(async url=>{try{await fetch(url);return false;}catch{return true;}},openedBlob1);
  // Simulate a host supplying in-memory bytes. The host owns the URL; closing
  // ntvideo removes the element but must not revoke the host's blob URL.
  const blobURL=await page.evaluate(async source=>{
@@ -141,6 +161,8 @@ try{
  await page.waitForTimeout(250);
  assert.ok(await page.evaluate(async url=>(await fetch(url)).ok,blobURL),'host-owned blob was revoked');
  await page.evaluate(url=>URL.revokeObjectURL(url),blobURL);
+ assert.equal(await page.evaluate(()=>document.getElementById('open-file').disabled),true);
+ assert.equal(await page.evaluate(async url=>{try{await fetch(url);return false;}catch{return true;}},openedBlob2),true);
  assert.deepEqual(errors,[]);
  console.log('PASS: WASM playback, fit modes, mouse scrubber/volume controls, resize, placement, and cleanup');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

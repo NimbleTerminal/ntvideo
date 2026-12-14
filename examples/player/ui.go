@@ -19,6 +19,27 @@ const (
 	border = "\x1b[38;2;66;90;109m"
 )
 
+func sanitizeDisplayName(raw string) string {
+	s := ansi.Strip(filepath.Base(raw))
+	if idx := strings.LastIndexAny(s, `/\`); idx >= 0 {
+		s = s[idx+1:]
+	}
+	s = strings.Map(func(r rune) rune {
+		if r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069') {
+			return -1
+		}
+		if r < 32 || r == 127 || (r >= 0x80 && r <= 0x9f) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if s == "." || s == ".." || s == "" {
+		return "Video"
+	}
+	return s
+}
+
 func tint(c, s string) string { return c + s + "\x1b[0m" }
 func pad(s string, w int) string {
 	s = ansi.Truncate(s, max(0, w), "…")
@@ -137,6 +158,9 @@ func (m *model) controlRows() (string, string, []hit) {
 		cc = "CC on"
 	}
 	buttons := [][2]string{{play, "play"}, {"-5s", "back"}, {"+5s", "forward"}, {m.v.Fit().String(), "fit"}, {size, "size"}, {cc, "captions"}}
+	if ntvideo.Capabilities().DOM {
+		buttons = append(buttons, [2]string{"Open", "open"})
+	}
 	controls := row(p.y+p.rows+4, buttons)
 	mute := "Mute"
 	if m.mutedValue() {
@@ -176,6 +200,10 @@ func (m *model) activate(action string) tea.Cmd {
 		}
 	case "fit":
 		return m.v.SetFit((m.v.Fit() + 1) % 3)
+	case "open":
+		if ntvideo.Capabilities().DOM {
+			return requestFileOpen()
+		}
 	case "size":
 		m.expanded = !m.expanded
 		return m.layout()
@@ -248,11 +276,8 @@ func (m *model) View() tea.View {
 	rule := func(left, right string) string { return tint(border, left+strings.Repeat("─", p.width)+right) }
 	title := "  NTCHARTS " + tint(accent, "/ VIDEO") + "  "
 	title = tint(border, "╭") + tint(ink, title) + tint(border, strings.Repeat("─", max(0, p.width-ansi.StringWidth(title)))+"╮")
-	// Sources can come from a URL query in the browser; never echo escape sequences.
-	name := ansi.Strip(filepath.Base(m.source))
-	if name == "." || name == "" {
-		name = "Video"
-	}
+	// Sources can come from a URL query or local file picker; strip escapes and control runes.
+	name := sanitizeDisplayName(m.source)
 	if m.cueEvents {
 		name += fmt.Sprintf(" · cue events %d", m.cueCount)
 		if err := m.v.Status().CaptionCueErr; err != nil {
@@ -273,7 +298,7 @@ func (m *model) View() tea.View {
 	if transport := m.v.Transport(); transport != "" {
 		state += " " + transport
 	}
-	hint := state + "  ·  c CC  ·  C tracks  ·  f fit  ·  enter size  ·  q quit"
+	hint := state + "  ·  o open  ·  c CC  ·  C tracks  ·  f fit  ·  enter size  ·  q quit"
 	if !ntvideo.Capabilities().DOM {
 		captions := "backend"
 		if m.v.NativeCaptionOverlay() {

@@ -5,18 +5,64 @@
 <title>ntvideo example</title>
 <style>
  body { margin:0; background:#181818; color:white; font:16px system-ui; }
- header { padding:12px; } #terminal { height:75vh; margin:12px; overflow:hidden; }
+ header { padding:12px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+ #terminal { height:75vh; margin:12px; overflow:hidden; }
  a { color:#8dcfff; }
+ #open-file { background:#24303a; color:#8dcfff; border:1px solid #425a6d; border-radius:4px; padding:2px 10px; font:14px system-ui; cursor:pointer; }
+ #open-file:hover:not(:disabled), #open-file:focus-visible { background:#2e3e4b; border-color:#62daca; color:#e6f4ff; }
+ #open-file:disabled { opacity:0.45; cursor:default; }
 </style>
-<header>Video widget · click the terminal, then Space to play · <a href="?source=demo.mp4">demo.mp4</a></header>
+<header><span>Video widget · click the terminal, then Space to play · <a href="?source=demo.mp4">demo.mp4</a> ·</span> <button id="open-file" type="button">Open file…</button><input id="file-input" type="file" accept="video/*,.mp4,.webm,.ogv,.ogg,.mov,.m4v,.mkv" hidden></header>
 <div id="terminal" aria-label="Video player terminal"></div>
 <script src="wasm_exec.js"></script>
 <script type="module">
  import {BoobaTerminal,parseRendererFromURL} from './booba/booba.js';
  import {registerBoobaHost} from './ntvideo/surface.js';
+ const openBtn=document.getElementById('open-file');
+ const fileInput=document.getElementById('file-input');
  const booba = new BoobaTerminal('terminal',{renderer:parseRendererFromURL()});
  await booba.init();
  const unregister=registerBoobaHost('terminal',booba);
+ let currentBlobURL='',queuedFile=null,sweepTimer=0;
+ const pendingBlobs=new Set();
+ function sweepBlobs(){
+   sweepTimer=0;
+   const v=document.querySelector('video');
+   const active=v?(v.currentSrc||v.src||''):'';
+   for(const url of [...pendingBlobs]){
+     if(url!==active){URL.revokeObjectURL(url);pendingBlobs.delete(url);}
+   }
+   if(pendingBlobs.size>0&&!openBtn.disabled) sweepTimer=setTimeout(sweepBlobs,150);
+ }
+ function releaseAllBlobs(){
+   clearTimeout(sweepTimer);sweepTimer=0;
+   if(currentBlobURL){URL.revokeObjectURL(currentBlobURL);currentBlobURL='';}
+   for(const url of pendingBlobs) URL.revokeObjectURL(url);
+   pendingBlobs.clear();
+ }
+ function deliverFile(file){
+   if(!file||openBtn.disabled) return;
+   if(typeof globalThis.ntvideo_load_source!=='function'){queuedFile=file;return;}
+   const url=URL.createObjectURL(file);
+   if(currentBlobURL){
+     pendingBlobs.add(currentBlobURL);
+     if(!sweepTimer) sweepTimer=setTimeout(sweepBlobs,150);
+   }
+   currentBlobURL=url;
+   globalThis.ntvideo_load_source(url,file.name||'local-video');
+   booba.focus();
+ }
+ globalThis.ntvideo_open_file=()=>{if(!openBtn.disabled){try{fileInput.click();}catch{}}};
+ openBtn.addEventListener('click',()=>{openBtn.blur();fileInput.click();});
+ fileInput.addEventListener('change',()=>{const [file]=fileInput.files||[];fileInput.value='';deliverFile(file);});
+ fileInput.addEventListener('cancel',()=>booba.focus());
+ window.addEventListener('dragover',e=>{if(!openBtn.disabled&&e.dataTransfer?.types?.includes('Files'))e.preventDefault();});
+ window.addEventListener('drop',e=>{
+   if(openBtn.disabled||!e.dataTransfer?.files?.length) return;
+   e.preventDefault();
+   deliverFile(e.dataTransfer.files[0]);
+ });
+ window.addEventListener('pagehide',releaseAllBlobs);
  const go=new Go();
  let resize;
  // Go's bundled wasm_exec.js leaves scheduled timer callbacks alive on exit.
@@ -24,13 +70,15 @@
  // resume an exited runtime. The timer map is a private detail of the runtime
  // copied by build-web, so only touch it when it has the expected shape.
  go.exit=code=>{
-   clearInterval(resize);unregister();booba.dispose();
+   openBtn.disabled=true;
+   clearInterval(resize);unregister();releaseAllBlobs();booba.dispose();
    if(go._scheduledTimeouts instanceof Map){
      for(const timer of go._scheduledTimeouts.values()) clearTimeout(timer);
      go._scheduledTimeouts.clear();
    }
    delete globalThis.bubbletea_read;delete globalThis.bubbletea_write;delete globalThis.bubbletea_resize;
    delete globalThis.bubbletea_exited;delete globalThis.bubbletea_final;
+   delete globalThis.ntvideo_load_source;delete globalThis.ntvideo_open_file;
    if(code) console.error(`Go exited with status ${code}`);
  };
  const params=new URLSearchParams(location.search);
@@ -39,7 +87,10 @@
  const running=go.run(instance);
  booba.connectWasm();booba.focus();
  // The terminal may initialize before the Go resize hook is installed.
- resize=setInterval(()=>{if(globalThis.bubbletea_resize){bubbletea_resize(booba.cols,booba.rows);clearInterval(resize);}},25);
+ resize=setInterval(()=>{
+   if(queuedFile&&typeof globalThis.ntvideo_load_source==='function'){const f=queuedFile;queuedFile=null;deliverFile(f);}
+   if(globalThis.bubbletea_resize){bubbletea_resize(booba.cols,booba.rows);if(!queuedFile)clearInterval(resize);}
+ },25);
  await running;
  clearInterval(resize);
 </script>
