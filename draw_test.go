@@ -360,14 +360,18 @@ func TestSetFitUpdatesTeaImagesAndSixelEncoding(t *testing.T) {
 	}
 
 	// Verify end-to-end Sixel emission through Bubble Tea's renderer across fit transitions.
-	var out bytes.Buffer
-	pm := &fitSixelProgModel{v: New(
-		WithTerminalSession(session),
-		WithTeaImages(true),
-		WithWidth(20),
-		WithHeight(16),
-		WithPoster(src),
-	)}
+	var out sixelCaptureBuffer
+	pm := &fitSixelProgModel{
+		v: New(
+			WithTerminalSession(session),
+			WithTeaImages(true),
+			WithWidth(20),
+			WithHeight(16),
+			WithPoster(src),
+		),
+		out:      &out,
+		deadline: time.Now().Add(10 * time.Second),
+	}
 	defer pm.v.Close()
 	p := tea.NewProgram(pm,
 		tea.WithInput(nil),
@@ -408,25 +412,70 @@ func TestSetFitUpdatesTeaImagesAndSixelEncoding(t *testing.T) {
 	}
 }
 
-type fitSixelStepMsg int
+type sixelCaptureBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *sixelCaptureBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *sixelCaptureBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *sixelCaptureBuffer) completedSixelFrames() int {
+	raw := b.String()
+	parts := strings.Split(raw, "\x1bP0;1q")
+	done := 0
+	for i := 1; i < len(parts); i++ {
+		if strings.Contains(parts[i], "\x1b\\") {
+			done++
+		}
+	}
+	return done
+}
+
+type fitSixelPollMsg struct{}
 
 type fitSixelProgModel struct {
-	v *Model
+	v        *Model
+	out      *sixelCaptureBuffer
+	stage    int
+	deadline time.Time
+}
+
+func pollSixelStep() tea.Cmd {
+	return tea.Tick(10*time.Millisecond, func(time.Time) tea.Msg { return fitSixelPollMsg{} })
 }
 
 func (m *fitSixelProgModel) Init() tea.Cmd {
-	return tea.Batch(m.v.Init(), tea.Tick(60*time.Millisecond, func(time.Time) tea.Msg { return fitSixelStepMsg(1) }))
+	return tea.Batch(m.v.Init(), pollSixelStep())
 }
 
 func (m *fitSixelProgModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if s, ok := msg.(fitSixelStepMsg); ok {
-		switch s {
-		case 1:
-			return m, tea.Batch(m.v.SetFit(FitCover), tea.Tick(60*time.Millisecond, func(time.Time) tea.Msg { return fitSixelStepMsg(2) }))
-		case 2:
-			return m, tea.Batch(m.v.SetFit(FitFill), tea.Tick(60*time.Millisecond, func(time.Time) tea.Msg { return fitSixelStepMsg(3) }))
-		case 3:
+	if _, ok := msg.(fitSixelPollMsg); ok {
+		if time.Now().After(m.deadline) {
 			return m, tea.Sequence(m.v.Close(), tea.Quit)
+		}
+		count := m.out.completedSixelFrames()
+		switch {
+		case m.stage == 0 && count >= 1:
+			m.stage = 1
+			return m, tea.Batch(m.v.SetFit(FitCover), pollSixelStep())
+		case m.stage == 1 && count >= 2:
+			m.stage = 2
+			return m, tea.Batch(m.v.SetFit(FitFill), pollSixelStep())
+		case m.stage == 2 && count >= 3:
+			m.stage = 3
+			return m, tea.Sequence(m.v.Close(), tea.Quit)
+		default:
+			return m, pollSixelStep()
 		}
 	}
 	return m, m.v.Update(msg)
