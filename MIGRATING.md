@@ -1,6 +1,6 @@
 # Migration guide
 
-## Unreleased
+## Upgrading to v0.7.0
 
 Existing public API signatures are unchanged. Dependency upgrades and new cell-buffer / Sixel / iTerm2 presentation hooks are additive:
 

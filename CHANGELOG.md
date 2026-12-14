@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased (2026-12-13)
+## v0.7.0 (2026-12-13)
 
  * **Upstream Bubble Tea v2.3.0 and Booba v0.14.0:**
    * Build directly against upstream `charm.land/bubbletea/v2` v2.3.0 (`GOOS=js GOARCH=wasm` supported upstream) and drop the `neomantra/bubbletea/v2` `replace` directive from both modules.
