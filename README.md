@@ -9,7 +9,7 @@ half-block rendering. Audio belongs to the browser or the OS media backend.
 
 This is an experimental MVP, with a portable public API offering native and browser playback.
 
-For v0.7.0 changes, see the [changelog](CHANGELOG.md) and
+For v0.8.0 changes, see the [changelog](CHANGELOG.md) and
 [migration guide](MIGRATING.md). Hosts upgrading from v0.1.0 must also account
 for the v0.2.0 `Model.Close` API change.
 
@@ -155,14 +155,15 @@ terminal output; use Close/Keep for the complete picture lifecycle.
 ## Headless metadata, transcripts, and frames
 
 These APIs need no terminal, libmpv, or audio device. `Probe` uses **ffprobe**;
-container subtitle extraction and frame decoding also use **ffmpeg**. Sidecar
+container subtitle extraction, frames, covers, and waveforms also use **ffmpeg**. Sidecar
 parsing needs neither tool. File APIs accept local regular files only, disable
 network protocols in external tools, bound their output, and impose a 15-second
 default deadline for the whole operation (also honoring context cancellation).
 
 ```go
 info, err := ntvideo.Probe(ctx, "movie.mp4", ntvideo.HeadlessOptions{})
-// info: Duration, Width, Height, VideoCodec, AudioCodec, HasAudio, Subtitles
+// info: Duration, Width, Height, VideoCodec, AudioCodec, HasAudio, HasCover,
+// SampleRate, Channels, BitRate, Tags, Subtitles
 frame, err := ntvideo.FrameAt(ctx, "movie.mp4", time.Second, ntvideo.HeadlessOptions{})
 // frame is an owned image.Image, suitable for PNG output, thumbnails or WithPoster.
 ```
@@ -174,9 +175,10 @@ opts := ntvideo.HeadlessOptions{Sandbox: &ntvideo.HeadlessSandbox{}}
 info, err := ntvideo.Probe(ctx, "movie.mp4", opts)
 ```
 
-The same option applies to `FrameAt`, `Frames`, and container `Cues`. Each tool
-can read the input and runtime libraries, but has no writable paths or network
-access. OS enforcement is required unless `AllowUnsandboxed` is explicitly set.
+The same option applies to `FrameAt`, `Frames`, `Cover`, `Waveform`, and container
+`Cues`. Each tool can read the input and runtime libraries, but has no writable
+paths or network access. OS enforcement is required unless the host explicitly
+sets `AllowUnsandboxed`.
 Linux hosts must install `ntconfine-stage` beside their executable, or set
 `HeadlessSandbox.StagePath`; macOS uses sandbox-exec. A nil `Sandbox` keeps direct
 tool execution. Sidecar `Cues` and `ParseCues` still parse bounded text in the
@@ -188,6 +190,46 @@ apply in both modes.
 viewer does not automatically spawn FFmpeg for a fallback; a host can obtain a
 poster with FrameAt and pass it through WithPoster. Without a poster or libmpv,
 the widget shows “install mpv to play video”.
+
+### Audio covers and waveforms
+
+For music, `Probe` also reports `HasCover`, `SampleRate`, `Channels`, `BitRate`,
+and `Tags` (`Title`, `Artist`, `Album`, `Track`, `Date`, `Genre`: plain text of
+at most 256 runes, with escapes and bidirectional controls removed). An attached
+picture is a cover, not video, so `FrameAt` and `Frames` fail with "source has
+no video" for audio that has only a cover.
+
+```go
+cover, err := ntvideo.Cover(ctx, "song.flac", ntvideo.HeadlessOptions{})
+if errors.Is(err, ntvideo.ErrNoCover) {
+    // no attached picture: draw a waveform or a card instead
+}
+levels, err := ntvideo.Waveform(ctx, "song.flac", 1024, ntvideo.HeadlessOptions{})
+// levels: 1024 loudness values, each 0..1, the loudest scaled to 1
+```
+
+`Cover` decodes the first attached picture with ffmpeg and returns `ErrNoCover`
+when there is none. A cover over 32 Mi pixels is an error before decoding
+(`Probe` still succeeds). Other artwork, even 3000×3000 or more, is scaled
+down by ffmpeg (never up, aspect kept) to fit `MaxFrameWidth`×`MaxFrameHeight`,
+2048 each by default. `Limits` apply to the scaled picture. A 64×64 cover fits
+1920×1080 limits even with the default box. To fit larger artwork inside HD
+limits, set `MaxFrameWidth` and `MaxFrameHeight` to 1920 and 1080.
+
+`Waveform` returns 1..4096 equal slices of the first audio stream's loudness,
+all zeros for silence. FFmpeg decodes the entire stream, so long recordings
+can exceed the default 15-second deadline. Increase `HeadlessOptions.Timeout`
+if needed. The 2 MiB output cap still applies. At the minimum envelope rate
+of 8 Hz it holds about 18.2 hours. Exceeding either limit returns an error.
+
+Pass the cover or a rendered waveform to `WithPoster` or `Model.SetPoster`.
+A late poster cannot replace a pending or displayed video frame. A native
+audio-only source never presents a video frame, so the poster stays on screen
+(read `Status().State`, not `Ready()`, for audio). `Load` shows the recorded
+poster again, or clears the picture when there is none, so the previous source's
+last frame never stays up; call `SetPoster` after `Load` for different art. In
+browsers the poster is the `<video>` element's own, which the browser also
+keeps for audio.
 
 ### Subtitle discovery and transcripts
 
@@ -336,7 +378,7 @@ to GitHub Pages from `main` with `task build-pages`.
 
 ## Native example
 
-Go 1.26.8 or newer is required.
+Go 1.27.0 or newer is required.
 
 ```sh
 # macOS
@@ -587,9 +629,11 @@ including seeks and track changes. Merely enabling events does not enable captio
 Execute the `Close`/`Keep` command to deliver final exits; `Release` alone only
 queues them for a later `Update` or `Close`.
 
-`WithPoster(image.Image)` supplies a native fallback image. Browser posters from
-Go images are not implemented; the DOM media surface provides its own controls
-and status. `WithAutoplay`, `WithLoop`, `WithMuted`, `WithVolume`, `WithHost`, and
+`WithPoster(image.Image)` supplies a fallback image. In browsers it becomes the
+`<video>` element's `poster` (a PNG `blob:` URL that ntvideo owns and revokes
+when it is replaced or the Model closes, scaled to fit 2048×2048), shown once a
+source is loaded and kept on screen for audio-only sources; the DOM media
+surface provides its own controls and status. `WithAutoplay`, `WithLoop`, `WithMuted`, `WithVolume`, `WithHost`, and
 `WithZIndex`, and `WithKittyMedium` configure construction. Media format support
 remains backend-specific.
 

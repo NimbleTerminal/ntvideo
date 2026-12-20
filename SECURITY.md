@@ -195,13 +195,15 @@ network), and validate the response with `decodeWorkerCues`. WebVTT timestamp
 maps are rejected. Errors return no partial transcript. Parsing errors during
 playback do not stop video playback.
 
-## Headless probe, frames, and transcripts
+## Headless probe, frames, audio, and transcripts
 
-`Probe`, `FrameAt`, `Frames`, and container `Cues` run ffprobe and ffmpeg.
+`Probe` runs ffprobe. `FrameAt`, `Frames`, `Cover`, `Waveform`, and container
+`Cues` also run ffmpeg.
 Sidecar `Cues` and `ParseCues` parse text in the calling process and do not
-spawn those tools. Each tool invocation gets a deadline (15 seconds by default,
-or `HeadlessOptions.Timeout`, and the caller's context), a stdout budget, and a
-64 KiB stderr budget. A write past either budget fails the operation.
+spawn those tools. Each operation shares one deadline across its tools
+(15 seconds by default, subject to `HeadlessOptions.Timeout` and the caller's
+context). Each tool has a stdout budget and a 64 KiB stderr budget. A write
+past either budget fails the operation.
 `protocol_whitelist=file` is set on every tool invocation. That flag is an
 application restriction; it confines the process only when `Sandbox` is set.
 
@@ -209,6 +211,17 @@ application restriction; it confines the process only when `Sandbox` is set.
 default output box is 640×360. Each distinct timestamp is an input-side seek.
 One failure, including a timestamp at or past the end, returns no images.
 Duplicate timestamps produce independent images.
+
+`Cover` refuses an attached picture over 32 Mi pixels, as ffprobe reports it,
+before ffmpeg decodes it, and scales the rest to a 2048×2048 box by default
+(`MaxFrameWidth`/`MaxFrameHeight`); the PNG it reads back is checked against
+that box and `Limits` before it is decoded.
+
+`Waveform` decodes the entire first audio stream. FFmpeg resamples to 8 kHz
+and emits a mono loudness envelope at 8–8000 Hz. Its 2 MiB stdout cap holds
+524,288 float32 samples, about 18.2 hours at 8 Hz. Decode work grows with
+duration and can exhaust the deadline well before the output cap. Raising
+the timeout leaves the cap unchanged.
 
 A nil `Sandbox` runs the tools directly. `FFprobe` and `FFmpeg` then name
 executables on `PATH`, or absolute paths supplied by the host, with no

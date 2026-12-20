@@ -1,5 +1,16 @@
 # Migration guide
 
+## Upgrading to v0.8.0
+
+Upgrade to Go 1.27.0 or newer before building the library or the player example. The new minimum comes from `goffi` v0.6.10.
+
+Existing public API signatures are unchanged; `MediaInfo`, `Cover`, `Waveform`, and `Model.SetPoster` are additive. One behavior changes:
+
+- **A cover is no longer video:** `Probe` reports an attached picture through `MediaInfo.HasCover` and leaves `Width`, `Height`, and `VideoCodec` for real video streams. `FrameAt` and `Frames` therefore return "source has no video" for audio whose only picture is a cover; call `Cover` for it. A video file that carries a cover stays a video.
+- **Audio-only playback:** the native libmpv backend no longer draws black frames for a source with no video stream, so a poster set with `WithPoster` or `SetPoster` stays. Such a source never presents a media frame, so `Model.Ready()` stays false; read `Status().State` instead.
+- **Browser posters:** a poster from `WithPoster` or `SetPoster` is now shown in browsers too, as the `<video>` element's `poster`; a browser host that passed one only for native builds will see it.
+- Rebuild WASM and refresh Booba (`v0.15.0`) and `ntvideo` assets together when upgrading browser hosts.
+
 ## Upgrading to v0.7.0
 
 Existing public API signatures are unchanged. Dependency upgrades and new cell-buffer / Sixel / iTerm2 presentation hooks are additive:

@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## v0.8.0 (2026-12-19)
+
+ * **Audio files: covers, details, and tags in `Probe`:**
+   * `MediaInfo` adds `HasCover` (an attached picture, disposition `attached_pic`), `SampleRate`, `Channels`, `BitRate` (the first audio stream's, else the format's), and `Tags` (`Title`, `Artist`, `Album`, `Track`, `Date`, `Genre`), each plain text of at most 256 runes with escapes and bidirectional controls removed.
+   * An attached cover is a picture, not video: it no longer sets `Width`, `Height`, or `VideoCodec`, and its stream duration no longer inflates `Duration`.
+   * **Behavior change:** `FrameAt` and `Frames` now return "source has no video" for audio whose only picture is a cover. Use `Cover` to get that picture.
+ * **`Cover` and `Waveform`:**
+   * Add `Cover(ctx, path, opts)`, which decodes the first attached picture (album art) of an audio or video file and returns the new `ErrNoCover` when there is none. A cover over 32 Mi pixels is an error before it is decoded, while `Probe` still succeeds with `HasCover` set; larger artwork than a video frame (3000×3000 and up) is scaled down by ffmpeg, never up, to fit `MaxFrameWidth`×`MaxFrameHeight` (2048 each by default), and `HeadlessOptions.Limits` apply to the actual scaled dimensions.
+   * Add `Waveform(ctx, path, columns, opts)`, which gives the loudness of the first audio stream in 1..4096 equal slices, each 0..1 with the loudest scaled to 1 (a silent source gives zeros). Full-stream decoding can exceed the default 15-second deadline. The 2 MiB envelope cap holds about 18.2 hours at 8 Hz.
+ * **`SetPoster` and audio-only sources:**
+   * Add `Model.SetPoster`, which replaces the picture shown until the first video frame is submitted, so a host can show a cheap poster first and a better one (a cover, a waveform) when it is ready. Once a frame is pending or displayed, it only records the image. Loading a new source shows the recorded poster again (or clears the picture when there is none), so the previous video's last frame never stays on screen while audio plays; call `SetPoster` after `Load` when the new source has different art. A seek no longer cancels a poster that has not been presented yet.
+   * Show the poster in browsers: `WithPoster` and `SetPoster` set the `<video>` element's `poster` to a PNG `blob:` URL (scaled to fit 2048×2048, revoked when replaced or on `Close`), which the browser keeps on screen while an audio-only source plays instead of a black box.
+   * Fix the libmpv backend drawing black frames for a source with no video stream (music, or a cover that is not displayed), which replaced the host's poster. `Frame` now returns nothing unless the loaded source has a video stream, so a native audio-only source never presents a media frame and `Model.Ready()` stays false; hosts read `Status().State` for audio.
+ * **Browser demo:**
+   * Add a local file picker and drag-and-drop to the browser WASM demo.
+ * **Dependencies:**
+   * Update `ntpicture` to v0.3.2, Bubble Tea to v2.4.1, `ultraviolet` to v0.0.0-20261216112014-4a8c41abade1, `x/ansi` to v0.12.1, `ntmediabox` to v0.4.0, and the browser example's `booba` to v0.15.0. Updating `goffi` to v0.6.10 raises the minimum Go version to 1.27.0 for both modules. Existing public API signatures are unchanged.
+
 ## v0.7.0 (2026-12-13)
 
  * **Upstream Bubble Tea v2.3.0 and Booba v0.14.0:**
