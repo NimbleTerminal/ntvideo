@@ -8,10 +8,23 @@ import {join} from 'node:path';
 const server=staticServer('dist');
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser;
+// Chrome's warnings and errors, and every file-input click with whether the
+// page still had user activation, printed if the test fails.
+const pageLog=[],started=Date.now();
+const note=text=>pageLog.push(`${String(Date.now()-started).padStart(6)}ms ${text}`);
 try{
  browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||'chrome',headless:true});
  const page=await browser.newPage({viewport:{width:1000,height:800}});
  const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+ page.on('console',msg=>{if(msg.type()==='warning'||msg.type()==='error'||msg.text().startsWith('ntvideo-test '))note(`${msg.type()}: ${msg.text()}`);});
+ page.on('filechooser',()=>note('test: file chooser opened'));
+ await page.addInitScript(()=>{
+   const click=HTMLInputElement.prototype.click;
+   HTMLInputElement.prototype.click=function(){
+     if(this.type==='file')console.info(`ntvideo-test file input click, user activation active=${navigator.userActivation?.isActive}`);
+     return click.call(this);
+   };
+ });
  const cueEvents=[];page.on('console',msg=>{if(msg.text().startsWith('ntvideo cue '))cueEvents.push(JSON.parse(msg.text().slice('ntvideo cue '.length)));});
  const waitCue=async predicate=>{
    const deadline=Date.now()+5000;
@@ -135,6 +148,7 @@ try{
  await page.waitForFunction(()=>!document.querySelector('video').paused);
  await page.keyboard.press('Space');
  await page.waitForFunction(()=>document.querySelector('video').paused);
+ note('test: pressing o to open the file chooser');
  const [tuiChooser]=await Promise.all([
    page.waitForEvent('filechooser'),
    page.keyboard.press('o'),
@@ -165,4 +179,7 @@ try{
  assert.equal(await page.evaluate(async url=>{try{await fetch(url);return false;}catch{return true;}},openedBlob2),true);
  assert.deepEqual(errors,[]);
  console.log('PASS: WASM playback, fit modes, mouse scrubber/volume controls, resize, placement, and cleanup');
+}catch(e){
+ console.error(`Browser log before the failure:\n${pageLog.join('\n')||'(empty)'}`);
+ throw e;
 }finally{await browser?.close();await new Promise(r=>server.close(r));}
