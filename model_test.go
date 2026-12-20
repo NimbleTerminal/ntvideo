@@ -3,6 +3,7 @@ package ntvideo
 import (
 	"errors"
 	"image"
+	"image/color"
 	"nimbleterminal.dev/ntpicture"
 	"reflect"
 	"strings"
@@ -329,5 +330,145 @@ func TestTransportReportsPresentedMedium(t *testing.T) {
 		if got := kittyTransport(tc.frame); got != tc.want {
 			t.Fatalf("kittyTransport(%+v) = %q, want %q", tc.frame, got, tc.want)
 		}
+	}
+}
+
+// glyphModel is a model whose picture is drawn as glyphs, so View shows the
+// pixels of the picture.
+func glyphModel(poster image.Image) (*Model, *fakeBackend) {
+	m := New(WithSource("clip.mp4"), WithPoster(poster), WithRenderMode(RenderGlyph), WithWidth(8), WithHeight(4))
+	b := &fakeBackend{status: Status{State: Paused}}
+	m.engine.b = b
+	return m, b
+}
+
+func TestSetPosterBeforeFrames(t *testing.T) {
+	red, blue := solidFrame(color.RGBA{R: 255, A: 255}), solidFrame(color.RGBA{B: 255, A: 255})
+	m, _ := glyphModel(red)
+	defer m.Close()
+	drivePicture(t, m, m.Init())
+	before := m.View()
+	drivePicture(t, m, m.SetPoster(blue))
+	want, _ := glyphModel(blue)
+	defer want.Close()
+	drivePicture(t, want, want.Init())
+	if got := m.View(); got != want.View() || got == before {
+		t.Fatalf("poster not replaced:\n got %q\nwant %q\nold  %q", got, want.View(), before)
+	}
+	if m.Ready() {
+		t.Fatal("a poster must not mark Ready()")
+	}
+}
+
+func TestSetPosterBeforeInit(t *testing.T) {
+	red, blue := solidFrame(color.RGBA{R: 255, A: 255}), solidFrame(color.RGBA{B: 255, A: 255})
+	m, _ := glyphModel(red)
+	defer m.Close()
+	drivePicture(t, m, m.SetPoster(blue))
+	drivePicture(t, m, m.Init())
+	want, _ := glyphModel(blue)
+	defer want.Close()
+	drivePicture(t, want, want.Init())
+	if m.View() != want.View() {
+		t.Fatal("Init did not show the poster set before it")
+	}
+}
+
+func TestSetPosterAfterFrame(t *testing.T) {
+	red, blue := solidFrame(color.RGBA{R: 255, A: 255}), solidFrame(color.RGBA{B: 255, A: 255})
+	m, b := glyphModel(red)
+	defer m.Close()
+	drivePicture(t, m, m.Init())
+	b.img = solidFrame(color.White)
+	drivePicture(t, m, m.Update(m.sample()()))
+	if !m.Ready() {
+		t.Fatal("expected Ready() after the first frame")
+	}
+	shown := m.View()
+	if cmd := m.SetPoster(blue); cmd != nil {
+		drivePicture(t, m, cmd)
+	}
+	if m.View() != shown {
+		t.Fatal("SetPoster replaced a frame that was playing")
+	}
+	if m.cfg.poster != blue {
+		t.Fatal("the poster was not recorded for a later source")
+	}
+}
+
+func TestSetPosterDuringFirstFrame(t *testing.T) {
+	poster := solidFrame(color.Black)
+	m, b := glyphModel(poster)
+	defer m.Close()
+	drivePicture(t, m, m.Init())
+	before := m.View()
+	b.img = solidFrame(color.White)
+	frame := m.Update(m.sample()())
+	if m.Ready() || !m.awaiting {
+		t.Fatal("expected the first video frame to be pending")
+	}
+	late := m.SetPoster(poster)
+	drivePicture(t, m, frame)
+	drivePicture(t, m, late)
+	if !m.Ready() || m.View() == before || m.awaiting {
+		t.Fatal("late poster displaced the first frame or stalled playback")
+	}
+
+	m.Load(Source{URL: "song.mp3"})
+	drivePicture(t, m, m.SetPoster(poster))
+	if m.Ready() || m.View() != before {
+		t.Fatal("new source should accept a poster without becoming ready")
+	}
+}
+
+// posterView is what a widget showing poster, and nothing else, draws.
+func posterView(t *testing.T, poster image.Image) string {
+	t.Helper()
+	m, _ := glyphModel(poster)
+	defer m.Close()
+	drivePicture(t, m, m.Init())
+	return m.View()
+}
+
+// A host that restores a saved position seeks in the same update as Init. An
+// audio source never presents a frame, so the seek must not cancel the poster.
+func TestSeekBeforePosterPresented(t *testing.T) {
+	red := solidFrame(color.RGBA{R: 255, A: 255})
+	m, b := glyphModel(red)
+	defer m.Close()
+	init := m.Init()
+	m.Seek(time.Minute)
+	drivePicture(t, m, init)
+	drivePicture(t, m, m.Update(m.sample()()))
+	if !reflect.DeepEqual(b.seeks, []time.Duration{time.Minute}) {
+		t.Fatalf("seeks = %v", b.seeks)
+	}
+	if got, want := m.View(), posterView(t, red); got != want {
+		t.Fatalf("seek cancelled the poster:\n got %q\nwant %q", got, want)
+	}
+}
+
+// Loading audio after video shows the poster again, or nothing, but never the
+// previous source's last frame.
+func TestLoadAudioAfterVideoDropsLastFrame(t *testing.T) {
+	for _, poster := range []image.Image{solidFrame(color.RGBA{R: 255, A: 255}), nil} {
+		m, b := glyphModel(poster)
+		want := posterView(t, poster)
+		drivePicture(t, m, m.Init())
+		b.img = solidFrame(color.White)
+		drivePicture(t, m, m.Update(m.sample()()))
+		if !m.Ready() || m.View() == want {
+			t.Fatal("expected the video frame on screen")
+		}
+		b.img = nil
+		m.Load(Source{URL: "song.flac"})
+		drivePicture(t, m, m.Update(m.sample()()))
+		if got := m.View(); got != want {
+			t.Fatalf("poster %v: the previous video's frame outlived it:\n got %q\nwant %q", poster != nil, got, want)
+		}
+		if m.Ready() {
+			t.Fatal("audio must not mark Ready()")
+		}
+		m.Close()
 	}
 }

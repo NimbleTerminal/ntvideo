@@ -3,6 +3,9 @@
 package ntvideo
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"strings"
 	"syscall/js"
 	"testing"
@@ -25,7 +28,8 @@ class Video {
  play(){if(globalThis.playRejection)return Promise.reject(globalThis.playRejection);this.paused=false;return Promise.resolve();}
 }
 globalThis.document={createElement:kind=>{const v=new Video();if(kind==='video')videos.push(v);return v;}};
-globalThis.URL={revokeObjectURL:url=>revoked.push(url)};
+globalThis.posterBlobs=[];
+globalThis.URL={revokeObjectURL:url=>revoked.push(url),createObjectURL:blob=>{posterBlobs.push(blob);return 'blob:ntvideo/poster-'+(posterBlobs.length-1);}};
 const host={mount(id,video,description,transcript,z){
  const s={id,video,closed:false,bounds:null,layout(x,y,cols,rows,visible){this.bounds={x,y,cols,rows,visible};},status(state){this.state=state;},close(){this.closed=true;}};
  surfaces.push(s);return s;
@@ -263,5 +267,129 @@ func TestDOMAutoplayRejection(t *testing.T) {
 	}
 	if m.Status().State != Failed || m.Status().Err == nil || !strings.Contains(m.Status().Err.Error(), "autoplay denied") {
 		t.Fatal("rejected play was silent", m.Status())
+	}
+}
+
+func solidImage(w, h int) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+3] = 200, 255
+	}
+	return img
+}
+
+// posterSize decodes the PNG blob the fixture recorded for poster n.
+func posterSize(t *testing.T, n int) image.Point {
+	t.Helper()
+	blob := js.Global().Get("posterBlobs").Index(n)
+	if blob.Get("type").String() != "image/png" {
+		t.Fatalf("poster %d type %q", n, blob.Get("type").String())
+	}
+	done := make(chan []byte, 1)
+	var then js.Func
+	then = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		defer then.Release()
+		data := make([]byte, args[0].Get("byteLength").Int())
+		js.CopyBytesToGo(data, js.Global().Get("Uint8Array").New(args[0]))
+		done <- data
+		return nil
+	})
+	blob.Call("arrayBuffer").Call("then", then)
+	img, err := png.Decode(bytes.NewReader(<-done))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _, a := img.At(0, 0).RGBA(); r>>8 != 200 || a>>8 != 255 {
+		t.Fatalf("poster %d lost its color: %v", n, img.At(0, 0))
+	}
+	return img.Bounds().Size()
+}
+
+func revokedURLs() []string {
+	r := js.Global().Get("revoked")
+	out := make([]string, r.Length())
+	for i := range out {
+		out[i] = r.Index(i).String()
+	}
+	return out
+}
+
+func TestDOMPoster(t *testing.T) {
+	setupDOM(t)
+	m := New(WithSource("blob:https://host/song"), WithPoster(solidImage(4, 2)))
+	defer m.Close()
+	// The browser shows the poster itself; SetPoster returns no work.
+	if cmd := m.SetPoster(solidImage(4, 2)); cmd != nil {
+		t.Fatal("DOM SetPoster returned a command")
+	}
+	sampleDOM(m)
+	v := domVideo(t, m)
+	if got := v.Get("poster").String(); got != "blob:ntvideo/poster-0" {
+		t.Fatalf("poster attribute %q", got)
+	}
+	if js.Global().Get("posterBlobs").Length() != 1 {
+		t.Fatal("poster encoded more than once")
+	}
+	if size := posterSize(t, 0); size != (image.Point{4, 2}) {
+		t.Fatalf("poster size %v", size)
+	}
+	// A replacement, as natively, shows even after the source loaded; the old
+	// URL is revoked and an oversized poster is scaled to the 2048 box.
+	m.SetPoster(solidImage(4096, 1024))
+	sampleDOM(m)
+	if got := v.Get("poster").String(); got != "blob:ntvideo/poster-1" {
+		t.Fatalf("replaced poster attribute %q", got)
+	}
+	if size := posterSize(t, 1); size != (image.Point{2048, 512}) {
+		t.Fatalf("scaled poster size %v", size)
+	}
+	if got := revokedURLs(); len(got) != 1 || got[0] != "blob:ntvideo/poster-0" {
+		t.Fatalf("revoked %v", got)
+	}
+	// Loading another source keeps the poster until the host replaces it.
+	m.Load(Source{URL: "blob:https://host/next"})
+	sampleDOM(m)
+	if got := v.Get("poster").String(); got != "blob:ntvideo/poster-1" {
+		t.Fatalf("poster after Load %q", got)
+	}
+	m.SetPoster(nil)
+	sampleDOM(m)
+	if !v.Get("poster").IsUndefined() {
+		t.Fatalf("nil poster left %q", v.Get("poster").String())
+	}
+	if got := revokedURLs(); len(got) != 2 || got[1] != "blob:ntvideo/poster-1" {
+		t.Fatalf("revoked %v", got)
+	}
+	// Close revokes the poster's URL, never the host's media URL.
+	m.SetPoster(solidImage(1, 1))
+	sampleDOM(m)
+	m.Close()
+	if got := revokedURLs(); len(got) != 3 || got[2] != "blob:ntvideo/poster-2" {
+		t.Fatalf("revoked at close %v", got)
+	}
+	if !v.Get("poster").IsUndefined() {
+		t.Fatal("closed video kept its poster")
+	}
+}
+
+func TestDOMPosterWithoutSource(t *testing.T) {
+	setupDOM(t)
+	// A poster alone mounts no media element, so it reports no failure.
+	m := New(WithPoster(solidImage(2, 2)))
+	defer m.Close()
+	sampleDOM(m)
+	m.SetPoster(solidImage(3, 3))
+	sampleDOM(m)
+	if m.engine.b != nil || js.Global().Get("posterBlobs").Length() != 0 || m.Status().State != Idle {
+		t.Fatalf("poster-only widget mounted media: %+v", m.Status())
+	}
+	// Loading a source then shows the latest poster.
+	m.Load(Source{URL: "song.m4a"})
+	sampleDOM(m)
+	if got := domVideo(t, m).Get("poster").String(); got != "blob:ntvideo/poster-0" {
+		t.Fatalf("poster attribute %q", got)
+	}
+	if size := posterSize(t, 0); size != (image.Point{3, 3}) {
+		t.Fatalf("poster size %v", size)
 	}
 }

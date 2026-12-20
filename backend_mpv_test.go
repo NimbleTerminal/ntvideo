@@ -431,3 +431,79 @@ func TestMPVDoesNotFollowNetworkPlaylist(t *testing.T) {
 		t.Fatal("playlist opened a network URL")
 	}
 }
+
+// TestMPVAudioOnly plays a file with no video stream: it must load, report its
+// length, seek, play to the end, and take volume and mute, without ever
+// producing a frame.
+func TestMPVAudioOnly(t *testing.T) {
+	audioTools(t)
+	path := filepath.Join(t.TempDir(), "tone.m4a")
+	ffmpegRun(t, "-f", "lavfi", "-i", sine, "-ac", "2", "-c:a", "aac", path)
+	testMPVAudio(t, path)
+}
+
+// A cover is not a video: it must not be drawn in place of the host's poster.
+func TestMPVAudioWithCover(t *testing.T) {
+	audioTools(t)
+	testMPVAudio(t, makeToneWithCover(t))
+}
+
+func testMPVAudio(t *testing.T, path string) {
+	t.Helper()
+	// Muted from the start, so the test is silent.
+	raw, err := newBackend(config{volume: 0, muted: true})
+	if err != nil {
+		t.Skipf("libmpv unavailable: %v", err)
+	}
+	b := raw.(*mpvBackend)
+	defer b.Close()
+	if err = b.Load(Source{URL: path}); err != nil {
+		t.Fatal(err)
+	}
+	poll := func(what string, done func(Status) bool) Status {
+		t.Helper()
+		var status Status
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			if status, err = b.Poll(); err != nil {
+				t.Fatal(err)
+			}
+			if frame, ferr := b.Frame(160, 90); ferr != nil || frame != nil {
+				t.Fatalf("audio-only source gave a frame: %v %v", frame, ferr)
+			}
+			if done(status) {
+				return status
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("%s: %+v", what, status)
+		return status
+	}
+	status := poll("load", func(s Status) bool { return s.State == Paused && s.Duration > 0 })
+	if !near3s(status.Duration) {
+		t.Fatalf("duration = %v", status.Duration)
+	}
+	if err = b.Seek(2 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	status = poll("seek", func(s Status) bool {
+		return s.State == Paused && s.CurrentTime > 1900*time.Millisecond && s.CurrentTime < 2200*time.Millisecond
+	})
+	if err = b.Play(); err != nil {
+		t.Fatal(err)
+	}
+	poll("play to the end", func(s Status) bool { return s.State == Ended })
+	if err = b.SetVolume(0.5); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.SetMuted(false); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.SetMuted(true); err != nil {
+		t.Fatal(err)
+	}
+	status = poll("volume", func(s Status) bool { return s.Volume > 0.49 && s.Volume < 0.51 && s.Muted })
+	if status.Volume != 0.5 {
+		t.Fatalf("volume = %v, want 0.5", status.Volume)
+	}
+}

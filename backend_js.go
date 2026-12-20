@@ -23,6 +23,7 @@ type domBackend struct {
 	cueSeekSerial  uint64
 	cueSeeking     js.Func
 	cueListening   bool
+	posterURL      string // ntvideo's own blob: URL, revoked on replace and Close
 }
 
 // Prefer the current bridge; older host pages can keep the legacy global.
@@ -241,6 +242,35 @@ func (b *domBackend) Poll() (s Status, err error) {
 	return
 }
 func (*domBackend) Frame(int, int) (image.Image, error) { return nil, nil }
+
+// SetPoster shows img as the <video>'s poster through a PNG blob: URL, which
+// the browser keeps on screen for a source with no video. nil removes it.
+func (b *domBackend) SetPoster(img image.Image) error {
+	data, err := posterPNG(img)
+	if err != nil {
+		return fmt.Errorf("ntvideo: poster: %w", err)
+	}
+	return jsTry(func() {
+		url := ""
+		if data != nil {
+			bytes := js.Global().Get("Uint8Array").New(len(data))
+			js.CopyBytesToJS(bytes, data)
+			blob := js.Global().Get("Blob").New([]any{bytes}, map[string]any{"type": "image/png"})
+			url = js.Global().Get("URL").Call("createObjectURL", blob).String()
+			b.video.Set("poster", url)
+		} else {
+			b.video.Call("removeAttribute", "poster")
+		}
+		old := b.posterURL
+		b.posterURL = url
+		b.revokePoster(old)
+	})
+}
+func (b *domBackend) revokePoster(url string) {
+	if url != "" {
+		js.Global().Get("URL").Call("revokeObjectURL", url)
+	}
+}
 func (b *domBackend) Close() error {
 	b.mu.Lock()
 	if b.closed {
@@ -257,6 +287,9 @@ func (b *domBackend) Close() error {
 		}
 		b.video.Call("pause")
 		b.video.Call("removeAttribute", "src")
+		b.video.Call("removeAttribute", "poster")
+		b.revokePoster(b.posterURL)
+		b.posterURL = ""
 		b.video.Set("textContent", "")
 		b.video.Call("load")
 		b.surface.Call("close")

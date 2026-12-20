@@ -26,6 +26,13 @@ type backend interface {
 }
 type operation func(backend) error
 
+// posterBackend is a backend that shows the host's poster itself: the DOM
+// backend, through the <video> element's poster attribute. Native backends
+// leave the poster to Model's picture.
+type posterBackend interface {
+	SetPoster(image.Image) error
+}
+
 // The queue is populated on the Bubble Tea event loop. A single command drains
 // it in order, polls state, and renders. Close serializes with that command.
 type engine struct {
@@ -37,6 +44,22 @@ type engine struct {
 	closed  bool
 	dead    bool // This build can never create a backend; operations are dropped.
 	lastErr error
+	// poster and posterSerial (guarded by queueMu) are the latest poster for a
+	// posterBackend; posterShown (guarded by mu) is the serial it shows. A
+	// poster alone does not create a backend.
+	poster                    image.Image
+	posterSerial, posterShown uint64
+}
+
+// setPoster records img for a posterBackend, which shows it at the next
+// sample once a backend exists.
+func (e *engine) setPoster(img image.Image) {
+	e.queueMu.Lock()
+	defer e.queueMu.Unlock()
+	if !e.closed && !e.dead {
+		e.poster = img
+		e.posterSerial++
+	}
 }
 
 func (e *engine) enqueue(op operation) {
@@ -53,6 +76,7 @@ func (e *engine) sample(w, h int) (s Status, img image.Image) {
 	closed := e.closed
 	pending := e.pending
 	e.pending = nil
+	poster, posterSerial := e.poster, e.posterSerial
 	e.queueMu.Unlock()
 	if closed {
 		return Status{State: Closed, Err: ErrClosed}, nil
@@ -79,6 +103,12 @@ func (e *engine) sample(w, h int) (s Status, img image.Image) {
 	}
 	if len(pending) > 0 {
 		e.lastErr = nil
+	}
+	if posterSerial != e.posterShown {
+		e.posterShown = posterSerial
+		if p, ok := e.b.(posterBackend); ok {
+			err = p.SetPoster(poster)
+		}
 	}
 	for _, op := range pending {
 		if next := op(e.b); next != nil {

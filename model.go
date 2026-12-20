@@ -72,6 +72,10 @@ func New(options ...Option) *Model {
 	r := mediaBounds(c)
 	m.pic.SetSize(r.Cols, r.Rows)
 	// Store the poster until Init so no asynchronous command is discarded.
+	// In browsers the <video> element shows it once a source is loaded.
+	if m.dom && c.poster != nil {
+		m.engine.setPoster(c.poster)
+	}
 	m.Load(c.source)
 	return m
 }
@@ -106,7 +110,12 @@ func (m *Model) Seek(t time.Duration) {
 	m.resetCues(CueSeek)
 	m.status.CaptionText = ""
 	m.epoch++
-	m.pictureCommands = append(m.pictureCommands, m.pic.Stop())
+	// Cancel a pre-seek frame. Until the source submits one, the picture is the
+	// poster, which a seek must not cancel: audio never presents a frame that
+	// would replace it.
+	if m.hasMediaGen {
+		m.pictureCommands = append(m.pictureCommands, m.pic.Stop())
+	}
 	m.engine.enqueue(func(b backend) error { return b.Seek(t) })
 }
 func (m *Model) SetVolume(v float64) {
@@ -140,6 +149,7 @@ func (m *Model) Load(s Source) {
 	m.status.CaptionText = ""
 	m.scrubbing = false
 	m.ready = false
+	hadMedia := m.hasMediaGen
 	m.hasMediaGen = false
 	m.epoch++
 	if s.URL == "" {
@@ -147,7 +157,13 @@ func (m *Model) Load(s Source) {
 		return
 	}
 	m.status.State = Loading
-	m.pictureCommands = append(m.pictureCommands, m.pic.Stop())
+	// The previous source's frames must not outlive it: an audio source never
+	// presents one to replace them. Cancel any pending frame and show the
+	// poster again, or clear the picture when there is none. Until a frame was
+	// submitted the picture is already the poster, shown or pending.
+	if hadMedia {
+		m.pictureCommands = append(m.pictureCommands, m.pic.Stop(), m.pic.SetImage(m.cfg.poster))
+	}
 	visible := m.visible
 	m.engine.enqueue(func(b backend) error {
 		if err := b.Load(s); err != nil {
@@ -208,6 +224,33 @@ func (m *Model) Init() tea.Cmd {
 		return tea.Batch(m.flushPictureCommands(), m.sample())
 	}
 	return tea.Batch(m.pic.Init(), m.pic.SetImage(m.cfg.poster), m.flushPictureCommands(), m.sample())
+}
+
+// SetPoster replaces the picture shown until the first video frame is submitted. A
+// source with no video stream, such as music, never presents one, so the
+// poster stays: a host may show a cheap one at first and set a better one
+// when it is ready. Once a frame is pending or displayed it only records img, and
+// does not show it; Load then shows the recorded poster again, or clears the
+// picture when there is none, so a host whose new source has different art
+// calls SetPoster again after Load. Before Init it records img for Init to
+// show. The returned command includes any pending picture commands, and must
+// be run.
+//
+// In browsers the poster becomes the <video> element's poster, a PNG blob: URL
+// that ntvideo owns and revokes when the poster is replaced or the Model is
+// closed, scaled down to fit 2048x2048. The browser shows it until the first
+// video frame, so it stays for music, and keeps it across Load; nil removes it.
+// It shows once a source is loaded: a poster alone mounts no media element.
+func (m *Model) SetPoster(img image.Image) tea.Cmd {
+	m.cfg.poster = img
+	if m.dom && !m.closed {
+		m.engine.setPoster(img)
+		return nil
+	}
+	if m.closed || !m.started || m.dom || m.hasMediaGen {
+		return nil
+	}
+	return tea.Batch(m.pic.SetImage(img), m.flushPictureCommands())
 }
 func (m *Model) sample() tea.Cmd {
 	if m.busy || m.awaiting || m.closed {
@@ -506,6 +549,8 @@ func (m *Model) Duration() time.Duration             { return m.status.Duration 
 
 // Ready reports whether the current source has presented its first media frame
 // (excluding static posters), or reached a loaded playback state in browsers.
+// A native audio-only source never presents a media frame, so it is never
+// Ready: hosts read Status().State for audio.
 func (m *Model) Ready() bool            { return !m.closed && m.ready }
 func (m *Model) Closed() bool           { return m.closed }
 func (m *Model) Visible() bool          { return m.visible }

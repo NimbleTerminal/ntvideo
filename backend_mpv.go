@@ -33,6 +33,7 @@ type mpvBackend struct {
 	seekPending      bool
 	deferredSeek     *time.Duration // Latest seek requested while the file is loading.
 	aspect           float64        // Control-thread metadata; dimensions sent to renderer under mu.
+	video            bool           // The loaded source has a decoded video stream; control thread only.
 	captions         []Caption
 	tracksAt         time.Time
 	audio, subtitles []Track
@@ -263,6 +264,7 @@ func (b *mpvBackend) Load(s Source) error {
 	b.deferredSeek = nil
 	b.clearFrame()
 	b.aspect = 0
+	b.video = false
 	b.captions = s.Captions
 	b.audio = nil
 	b.subtitles = nil
@@ -424,6 +426,11 @@ func (b *mpvBackend) Poll() (Status, error) {
 	} else if eventErr != nil {
 		b.deferredSeek = nil
 	}
+	// Audio has no picture: the renderer would still draw black frames for it,
+	// and they would replace the host's poster. Only a source with a video
+	// stream (width is unset otherwise, and for a cover that is not shown)
+	// presents frames.
+	b.video = b.loaded && b.number("width") > 0 && b.number("height") > 0
 	s := Status{State: Idle, CurrentTime: mediaDuration(b.number("time-pos")), Duration: mediaDuration(b.number("duration")), Volume: b.number("volume") / 100, Muted: b.flag("mute")}
 	if b.loading {
 		s.State = Loading
@@ -498,7 +505,7 @@ func (b *mpvBackend) clearFrame() {
 	b.notifyRender()
 }
 func (b *mpvBackend) Frame(w, h int) (image.Image, error) {
-	if !b.loaded || b.seekPending {
+	if !b.loaded || b.seekPending || !b.video {
 		return nil, nil
 	}
 	if b.aspect > 0 && !math.IsInf(b.aspect, 0) && !math.IsNaN(b.aspect) {
