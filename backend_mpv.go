@@ -43,6 +43,10 @@ type mpvBackend struct {
 	cueSeekSerial    uint64
 }
 
+// mpvDebugOptions are appended to every player's options. Only tests set them,
+// from NTVIDEO_TEST_MPV_LOG, to keep libmpv's log when a call into it hangs.
+var mpvDebugOptions [][2]string
+
 func platformCapabilities() CapabilitySet {
 	return CapabilitySet{Playback: true, Audio: true, Captions: true, AudioTrackSelection: true}
 }
@@ -68,6 +72,7 @@ func newBackend(c config) (backend, error) {
 	if c.nativeCaptionOverlay {
 		opts = append(opts, [2]string{"sub-visibility", "no"})
 	}
+	opts = append(opts, mpvDebugOptions...)
 	if c.disableHW {
 		opts = append(opts, [2]string{"hwdec", "no"})
 	}

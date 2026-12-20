@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+// NTVIDEO_TEST_MPV_LOG names a file for libmpv's debug log. Each new player
+// truncates it, so after a hang it holds the stuck player's log.
+func init() {
+	if path := os.Getenv("NTVIDEO_TEST_MPV_LOG"); path != "" {
+		mpvDebugOptions = [][2]string{{"log-file", path}, {"msg-level", "all=debug"}}
+	}
+}
+
 // Opt-in integration fixture avoids network and external media in unit tests.
 func TestMPVSeekDuringLoad(t *testing.T) {
 	source := os.Getenv("NTVIDEO_TEST_FILE")

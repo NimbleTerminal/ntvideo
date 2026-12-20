@@ -30,7 +30,13 @@ jobs:
         run: task ci
 
       - name: Native preflight (runtime libmpv, vet, race tests, generated-media playback)
+        env:
+          NTVIDEO_TEST_MPV_LOG: ${{ runner.temp }}/mpv.log
         run: task ci-native
+
+      - name: Show the last libmpv log after a native failure
+        if: failure()
+        run: tail -n 400 "$RUNNER_TEMP/mpv.log" || echo "no libmpv log"
 
   browser:
     runs-on: ubuntu-latest
