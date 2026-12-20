@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased (2026-12-20)
+## v0.9.0 (2026-12-20)
 
  * **A stuck media backend no longer freezes the host:**
    * `Model.Close`, `Keep`, `KeepOnMainScreen`, and `Release` no longer wait for a backend call that is still running. A libmpv blocked in a device or driver call used to hang the host's event loop when it quit; the backend is now closed once that call returns, and `Release` does not report its error.
@@ -8,6 +8,7 @@
    * Add `WithAudioOutput(enabled bool)`. `WithAudioOutput(false)` plays through libmpv's null audio output, so no audio device is opened; audio is still decoded and timed. On Linux, probing PipeWire where no audio session runs (over SSH, in containers, in CI) could block libmpv.
  * **CI:**
    * Run libmpv tests with the null audio output (`NTVIDEO_TEST_MPV_AO`) and print libmpv's log (`NTVIDEO_TEST_MPV_LOG`) after a failure. The native jobs had hung intermittently since v0.4.0 while probing PipeWire on a runner with no sound card.
+   * Fix the browser test's intermittent timeout waiting for the file chooser opened with the `o` key. Playwright intercepts choosers only while a `filechooser` listener exists, so the test keeps one for its whole run; it also prints Chrome's warnings and file-input clicks if it fails.
 
 ## v0.8.0 (2026-12-19)
 

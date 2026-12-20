@@ -2,7 +2,7 @@
 
 ntvideo is a Bubble Tea v2 component with native runtime-loaded libmpv and
 browser HTML video backends. Read README.md for the public contract and
-MIGRATING.md for v0.8.0 upgrade notes and earlier compatibility changes.
+MIGRATING.md for v0.9.0 upgrade notes and earlier compatibility changes.
 
 ## Structure and boundaries
 
@@ -16,6 +16,9 @@ MIGRATING.md for v0.8.0 upgrade notes and earlier compatibility changes.
   frame rejection when seeking, resizing, hiding, or switching modes.
 - Hosts own keys, focus, bounds, and visibility. Playback starts paused;
   showing a hidden widget must not resume playback automatically.
+- A libmpv call can block indefinitely (its core thread serializes every call).
+  Close/Keep/Release must never wait on a backend call in flight, and stalled
+  samples must keep reporting `ErrBackendStalled` rather than hang the host.
 - Browser geometry and host registration live in `web/surface.js`. The root
   library and asset command must not acquire a Booba dependency; the example
   owns that integration. Embed runtime assets only, not examples or tests.
@@ -37,6 +40,9 @@ MIGRATING.md for v0.8.0 upgrade notes and earlier compatibility changes.
 - `task test-media SOURCE='/absolute/path/to/video'` exercises native playback,
   presentation, headless tools, and input restrictions with the race detector.
   Plain Go tests skip media integration unless `NTVIDEO_TEST_FILE` is set.
+  Set `NTVIDEO_TEST_MPV_AO=null` where no audio session runs, and
+  `NTVIDEO_TEST_MPV_LOG` to keep libmpv's log when a test hangs. Run tests with
+  `umask 022`; the sandbox refuses group-writable test binaries.
 - Backend integration tests must keep polling events while awaiting frames,
   including asynchronous seek completion, just as the host update loop does.
 - For browser changes, run `task test-web`, `task test-wasm`, and

@@ -9,7 +9,7 @@ half-block rendering. Audio belongs to the browser or the OS media backend.
 
 This is an experimental MVP, with a portable public API offering native and browser playback.
 
-For v0.8.0 changes, see the [changelog](CHANGELOG.md) and
+For v0.9.0 changes, see the [changelog](CHANGELOG.md) and
 [migration guide](MIGRATING.md). Hosts upgrading from v0.1.0 must also account
 for the v0.2.0 `Model.Close` API change.
 
@@ -718,6 +718,14 @@ at least two seconds long with changing image content, then run
 Alternatively, `task test-media SOURCE='/absolute/path/to/movie.mp4'` runs those
 checks. Run it for each codec/container you want to validate.
 
+On a machine with no audio session (a server over SSH, a container, CI), set
+`NTVIDEO_TEST_MPV_AO=null` so libmpv does not probe audio devices, which can
+block it there; GitHub Actions does. `NTVIDEO_TEST_MPV_LOG=/path/to/mpv.log`
+keeps libmpv's debug log of the most recent player, to see where a hung test
+stopped. The sandboxed headless tools refuse a group- or world-writable
+executable, so run the tests with `umask 022`: under `umask 002`,
+`TestHeadlessSandboxPolicyAndCancellation` fails on the test binary itself.
+
 Browser checks use Node and the installed Chrome browser:
 
 ```sh
@@ -727,17 +735,17 @@ task test-wasm
 task test-browser # builds the site and generates its test clip
 ```
 
-Validation in this checkout: macOS arm64, Go 1.27.1, and libmpv 0.41.0 passed
-race tests, vet, decoded-frame/playback/seek/audio-control/visibility integration,
-and the native example build. Chrome passed actual WASM playback, Go keyboard
-controls, seek, resize, geometry, and cleanup. Linux/amd64 and Windows/amd64
-fallback builds and js/wasm builds passed. Linux arm64 (dwarfspark, Go 1.27.3)
-passed H.264 and Ogg/Theora playback, pause/seek, paused-frame redraw, Kitty
-protocol output, headless extraction, and network-reference rejection three
-times each with the race detector, plus pure-Go playback and the full Go race
-suite. These automated Kitty checks do not verify a physical terminal display.
-Native Windows playback,
-audible output quality, real Kitty/tmux display, captions across browsers, and
+Validation for v0.9.0: on macOS arm64 (Go 1.27.5, libmpv 0.42.0), `task ci`,
+`task ci-native`, and `task test-browser` passed, including Chrome WASM playback,
+keyboard and file-picker controls, seek, resize, geometry, and cleanup. On Linux
+arm64 (dwarfspark: Go 1.27.4, libmpv 0.37.0, `umask 022`), `task ci-native` and
+every `task ci` step that does not need Node passed. GitHub Actions on Ubuntu
+26.04 amd64 (Go 1.27.5, libmpv 0.41.0, PipeWire 1.6.2, null audio output) passed
+both jobs repeatedly. Linux/amd64, Windows/amd64, and js/wasm builds passed.
+Stall reporting and non-blocking `Close` are covered by unit tests with a fake
+stuck backend, not by a libmpv that actually hangs. These automated Kitty checks
+do not verify a physical terminal display. Native Windows playback, audible
+output quality, real Kitty/tmux display, captions across browsers, and
 screen-reader behavior have not been manually verified.
 
 Repository development and validation guidance is in [AGENTS.md](AGENTS.md).

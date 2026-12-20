@@ -1,6 +1,6 @@
 # Migration guide
 
-## Unreleased
+## Upgrading to v0.9.0
 
 Existing public API signatures are unchanged; `ErrBackendStalled` and `WithAudioOutput` are additive. Two behaviors change:
 
