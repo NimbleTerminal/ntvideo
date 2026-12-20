@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Unreleased (2026-12-20)
+
+ * **A stuck media backend no longer freezes the host:**
+   * `Model.Close`, `Keep`, `KeepOnMainScreen`, and `Release` no longer wait for a backend call that is still running. A libmpv blocked in a device or driver call used to hang the host's event loop when it quit; the backend is now closed once that call returns, and `Release` does not report its error.
+   * Add `ErrBackendStalled`. A sample that has not returned after five seconds sets `Status().State` to `Failed` with this error and sends an `EventMsg`; the Model recovers by itself if the backend answers later.
+   * Add `WithAudioOutput(enabled bool)`. `WithAudioOutput(false)` plays through libmpv's null audio output, so no audio device is opened; audio is still decoded and timed. On Linux, probing PipeWire where no audio session runs (over SSH, in containers, in CI) could block libmpv.
+ * **CI:**
+   * Run libmpv tests with the null audio output (`NTVIDEO_TEST_MPV_AO`) and print libmpv's log (`NTVIDEO_TEST_MPV_LOG`) after a failure. The native jobs had hung intermittently since v0.4.0 while probing PipeWire on a runner with no sound card.
+
 ## v0.8.0 (2026-12-19)
 
  * **Audio files: covers, details, and tags in `Probe`:**

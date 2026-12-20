@@ -1,5 +1,12 @@
 # Migration guide
 
+## Unreleased
+
+Existing public API signatures are unchanged; `ErrBackendStalled` and `WithAudioOutput` are additive. Two behaviors change:
+
+- **Closing does not wait for a running backend call.** `Close`, `Keep`, `KeepOnMainScreen`, and `Release` return at once while a sample is in flight, and the backend closes when that call returns. `Release` then returns nil instead of the backend's close error. A host that depended on libmpv being shut down when `Release` returns, for example to delete the media file at once, should allow for the short delay.
+- **A stalled backend is reported.** `Status().State` can now be `Failed` with `ErrBackendStalled`, and later return to playback states if the backend answers. Hosts that treat every `Failed` as final should check for this error. Headless hosts that need no sound can pass `WithAudioOutput(false)` to avoid the audio-device probe that causes most stalls.
+
 ## Upgrading to v0.8.0
 
 Upgrade to Go 1.27.0 or newer before building the library or the player example. The new minimum comes from `goffi` v0.6.10.

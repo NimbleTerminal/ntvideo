@@ -50,6 +50,18 @@ type sampleMsg struct {
 }
 type wakeMsg struct{ id uint64 }
 
+// stallMsg reports a sample that has not returned within sampleStallTimeout.
+// late delivers its sampleMsg once the backend answers.
+type stallMsg struct {
+	id   uint64
+	late <-chan sampleMsg
+}
+
+// sampleStallTimeout bounds how long a sample may run before Status reports
+// ErrBackendStalled. Loading and polling return promptly when the backend is
+// healthy; a libmpv core blocked in a device or driver call does not.
+var sampleStallTimeout = 5 * time.Second
+
 // EventMsg is emitted after a backend sample changes Status. Applications can
 // inspect it or read Status after forwarding messages. IDs distinguish widgets.
 type EventMsg struct {
@@ -270,14 +282,26 @@ func (m *Model) sample() tea.Cmd {
 	}
 	cueVersion := m.cueVersion
 	transform := m.cfg.frameTransform
+	stallAfter := sampleStallTimeout
 	return func() tea.Msg {
-		s, img := e.sample(w, h)
-		if img != nil && transform != nil {
-			if transformed := transform(img, s.CurrentTime); transformed != nil {
-				img = transformed
+		done := make(chan sampleMsg, 1)
+		go func() {
+			s, img := e.sample(w, h)
+			if img != nil && transform != nil {
+				if transformed := transform(img, s.CurrentTime); transformed != nil {
+					img = transformed
+				}
 			}
+			done <- sampleMsg{id: id, epoch: epoch, status: s, frame: img, cueVersion: cueVersion}
+		}()
+		timer := time.NewTimer(stallAfter)
+		defer timer.Stop()
+		select {
+		case msg := <-done:
+			return msg
+		case <-timer.C:
+			return stallMsg{id: id, late: done}
 		}
-		return sampleMsg{id: id, epoch: epoch, status: s, frame: img, cueVersion: cueVersion}
 	}
 }
 func (m *Model) next() tea.Cmd {
@@ -326,6 +350,19 @@ func (m *Model) Update(msg tea.Msg) (cmd tea.Cmd) {
 			return tea.Batch(pictureCmd, m.sample())
 		}
 		return pictureCmd
+	case stallMsg:
+		if msg.id != m.id {
+			return pictureCmd
+		}
+		// Report the stall, and keep waiting: no new sample starts until this
+		// one returns, and its result replaces this status if the backend
+		// recovers.
+		late := msg.late
+		wait := func() tea.Msg { return <-late }
+		m.status.State = Failed
+		m.status.Err = ErrBackendStalled
+		id, status := m.ID(), m.Status()
+		return tea.Batch(pictureCmd, func() tea.Msg { return EventMsg{id, status} }, wait)
 	case sampleMsg:
 		if msg.id != m.id {
 			return pictureCmd
@@ -499,6 +536,9 @@ func (m *Model) placeholderLabel(cols int) string {
 
 // Release stops media resources without terminal output. It is safe after
 // Program.Run returns. Use Close or Keep before quitting to finish presentation.
+// It does not wait for a backend call that is still running, such as a stuck
+// libmpv: that backend is closed once the call returns, and its error is not
+// reported.
 func (m *Model) Release() error {
 	if m.closed {
 		return nil

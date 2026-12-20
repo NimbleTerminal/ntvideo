@@ -135,9 +135,12 @@ func (e *engine) sample(w, h int) (s Status, img image.Image) {
 	}
 	return s, img
 }
+
+// close releases the backend without waiting for a backend call in flight,
+// which holds mu: a libmpv call that never returns must not freeze the host's
+// event loop, which calls close. Such a backend is closed by a goroutine once
+// that call returns; if it never does, the goroutine and backend are leaked.
 func (e *engine) close() error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.queueMu.Lock()
 	if e.closed {
 		e.queueMu.Unlock()
@@ -145,9 +148,26 @@ func (e *engine) close() error {
 	}
 	e.closed = true
 	e.pending = nil
+	e.poster = nil
 	e.queueMu.Unlock()
-	if e.b != nil {
-		return e.b.Close()
+	if !e.mu.TryLock() {
+		go func() {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			_ = e.closeBackend()
+		}()
+		return nil
 	}
-	return nil
+	defer e.mu.Unlock()
+	return e.closeBackend()
+}
+
+// closeBackend closes and drops the backend. The caller holds mu.
+func (e *engine) closeBackend() error {
+	b := e.b
+	e.b = nil
+	if b == nil {
+		return nil
+	}
+	return b.Close()
 }

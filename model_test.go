@@ -7,6 +7,7 @@ import (
 	"nimbleterminal.dev/ntpicture"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -470,5 +471,99 @@ func TestLoadAudioAfterVideoDropsLastFrame(t *testing.T) {
 			t.Fatal("audio must not mark Ready()")
 		}
 		m.Close()
+	}
+}
+
+// stuckBackend blocks its first Poll until release is closed, as a libmpv
+// whose core thread is stuck blocks every call.
+type stuckBackend struct {
+	fakeBackend
+	once            sync.Once
+	entered         chan struct{}
+	release, closed chan struct{}
+}
+
+func newStuckBackend() *stuckBackend {
+	return &stuckBackend{fakeBackend: fakeBackend{status: Status{State: Paused}}, entered: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+}
+func (b *stuckBackend) Poll() (Status, error) {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return b.status, nil
+}
+func (b *stuckBackend) Close() error { close(b.closed); return nil }
+
+// Close runs on the host's event loop: a stuck backend must not freeze it.
+func TestCloseDoesNotWaitForStuckBackend(t *testing.T) {
+	m, _ := fakeModel()
+	b := newStuckBackend()
+	m.engine.b = b
+	go m.sample()()
+	<-b.entered
+	returned := make(chan struct{})
+	go func() { m.Close(); close(returned) }()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		close(b.release)
+		t.Fatal("Close waited for a stuck backend")
+	}
+	select {
+	case <-b.closed:
+		t.Fatal("backend closed while its call was still running")
+	default:
+	}
+	close(b.release)
+	select {
+	case <-b.closed:
+	case <-time.After(time.Second):
+		t.Fatal("backend not closed after its call returned")
+	}
+	if err := m.Release(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStalledSampleReportsAndRecovers(t *testing.T) {
+	defer func(d time.Duration) { sampleStallTimeout = d }(sampleStallTimeout)
+	sampleStallTimeout = 20 * time.Millisecond
+	m, _ := fakeModel()
+	defer m.Close()
+	b := newStuckBackend()
+	m.engine.b = b
+	stall, ok := m.sample()().(stallMsg)
+	if !ok {
+		t.Fatal("expected a stall report")
+	}
+	cmd := m.Update(stall)
+	if s := m.Status(); s.State != Failed || !errors.Is(s.Err, ErrBackendStalled) {
+		t.Fatalf("status during the stall: %+v", s)
+	}
+	if m.sample() != nil {
+		t.Fatal("a new sample started behind the stuck one")
+	}
+	close(b.release)
+	var late *sampleMsg
+	reported := false
+	for _, msg := range messages(cmd) {
+		switch msg := msg.(type) {
+		case EventMsg:
+			reported = reported || errors.Is(msg.Status.Err, ErrBackendStalled)
+		case sampleMsg:
+			late = &msg
+		}
+	}
+	if !reported || late == nil {
+		t.Fatalf("stall event %v, late sample %v", reported, late != nil)
+	}
+	m.Update(*late)
+	if s := m.Status(); s.State != Paused || s.Err != nil {
+		t.Fatalf("did not recover: %+v", s)
+	}
+}
+
+func TestWithAudioOutput(t *testing.T) {
+	if New().cfg.noAudioOutput || New(WithAudioOutput(true)).cfg.noAudioOutput || !New(WithAudioOutput(false)).cfg.noAudioOutput {
+		t.Fatal("WithAudioOutput not recorded")
 	}
 }

@@ -14,6 +14,11 @@ import (
 var (
 	ErrUnsupported = errors.New("ntvideo: install mpv to play video (libmpv is unavailable)")
 	ErrClosed      = errors.New("ntvideo: closed")
+	// ErrBackendStalled is Status.Err while the media backend has not answered
+	// for several seconds, such as libmpv blocked opening an audio device. The
+	// Model recovers by itself if the backend answers later; Close does not
+	// wait for it. See WithAudioOutput.
+	ErrBackendStalled = errors.New("ntvideo: media backend is not responding")
 )
 
 type State string
@@ -104,6 +109,7 @@ type config struct {
 	libraryPath                   string
 	limits                        Limits
 	disableHW, disableAudio       bool // Player only
+	noAudioOutput                 bool
 	useWorker                     bool
 	worker                        WorkerConfig
 	workerStart                   workerStarter
@@ -118,6 +124,16 @@ func WithAutoplay(v bool) Option   { return func(c *config) { c.autoplay = v } }
 func WithLoop(v bool) Option       { return func(c *config) { c.loop = v } }
 func WithMuted(v bool) Option      { return func(c *config) { c.muted = v } }
 func WithVolume(v float64) Option  { return func(c *config) { c.volume = volume(v) } }
+
+// WithAudioOutput(false) plays native media without opening an audio device,
+// through libmpv's null output (the default is true). Audio is still decoded,
+// so the position advances and audio tracks can be selected, but nothing is
+// heard; Volume and Muted keep the host's settings. Use it where no one
+// listens, or where opening a device can block libmpv, such as a Linux host
+// over SSH or in a container with PipeWire or PulseAudio installed but no
+// audio session (see ErrBackendStalled). It has no effect in browsers, and
+// WithWorker playback is always silent.
+func WithAudioOutput(enabled bool) Option { return func(c *config) { c.noAudioOutput = !enabled } }
 
 // WithHost selects the registered browser terminal host. It has no native effect.
 func WithHost(id string) Option         { return func(c *config) { c.host = id } }

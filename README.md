@@ -152,6 +152,12 @@ late messages to `Update`, including after closing. Closing after Keep preserves
 the retained picture. `Release() error` stops only media resources, without
 terminal output; use Close/Keep for the complete picture lifecycle.
 
+None of these wait for a media backend call that is still running: if libmpv
+is stuck, the backend is closed once that call returns, so quitting never
+freezes the host. A sample that has not returned after five seconds sets
+`Status().State` to `Failed` with `ErrBackendStalled`, and an `EventMsg` reports
+it; the Model recovers by itself if the backend answers later.
+
 ## Headless metadata, transcripts, and frames
 
 These APIs need no terminal, libmpv, or audio device. `Probe` uses **ffprobe**;
@@ -424,6 +430,13 @@ library is reported through `Status.Err` as `ErrUnsupported`, without preventing
 the host from starting. `Capabilities()` reports backend support for this build;
 it deliberately does not load libmpv. Successful playback is the runtime check.
 
+libmpv opens the platform's audio device when media loads. On Linux it tries
+PipeWire, then PulseAudio, ALSA and others; where their libraries are installed
+but no audio session runs (a server over SSH, a container, CI), that probe can
+block libmpv, and the Model reports `ErrBackendStalled`. Where no one listens,
+pass `WithAudioOutput(false)`: audio is decoded and timed but sent to libmpv's
+null output, so no device is opened. `WithWorker` playback is always silent.
+
 ## Browser example
 
 Try the [hosted demo](https://nimbleterminal.github.io/ntvideo/), or run it locally:
@@ -633,8 +646,8 @@ queues them for a later `Update` or `Close`.
 `<video>` element's `poster` (a PNG `blob:` URL that ntvideo owns and revokes
 when it is replaced or the Model closes, scaled to fit 2048×2048), shown once a
 source is loaded and kept on screen for audio-only sources; the DOM media
-surface provides its own controls and status. `WithAutoplay`, `WithLoop`, `WithMuted`, `WithVolume`, `WithHost`, and
-`WithZIndex`, and `WithKittyMedium` configure construction. Media format support
+surface provides its own controls and status. `WithAutoplay`, `WithLoop`, `WithMuted`, `WithVolume`,
+`WithAudioOutput`, `WithHost`, `WithZIndex`, and `WithKittyMedium` configure construction. Media format support
 remains backend-specific.
 
 ## Security considerations

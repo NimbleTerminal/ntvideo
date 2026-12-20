@@ -521,3 +521,42 @@ func testMPVAudio(t *testing.T, path string) {
 		t.Fatalf("volume = %v, want 0.5", status.Volume)
 	}
 }
+
+// WithAudioOutput(false) opens no audio device, yet audio still plays: the
+// position advances and the track is listed.
+func TestMPVWithoutAudioOutput(t *testing.T) {
+	audioTools(t)
+	path := filepath.Join(t.TempDir(), "tone.m4a")
+	ffmpegRun(t, "-f", "lavfi", "-i", sine, "-c:a", "aac", path)
+	raw, err := newBackend(config{volume: 0, muted: true, noAudioOutput: true})
+	if err != nil {
+		t.Skipf("libmpv unavailable: %v", err)
+	}
+	b := raw.(*mpvBackend)
+	defer b.Close()
+	if err = b.Load(Source{URL: path}); err != nil {
+		t.Fatal(err)
+	}
+	var s Status
+	deadline := time.Now().Add(8 * time.Second)
+	for played := false; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if s, err = b.Poll(); err != nil {
+			t.Fatal(err)
+		}
+		if !played && s.State == Paused && s.Duration > 0 {
+			if err = b.Play(); err != nil {
+				t.Fatal(err)
+			}
+			played = true
+		}
+		if played && s.CurrentTime > 300*time.Millisecond {
+			break
+		}
+	}
+	if s.CurrentTime <= 300*time.Millisecond || len(s.AudioTracks) == 0 {
+		t.Fatalf("audio did not play: %+v", s)
+	}
+	if ao := b.text("current-ao"); ao != "null" {
+		t.Fatalf("audio output = %q, want null", ao)
+	}
+}
