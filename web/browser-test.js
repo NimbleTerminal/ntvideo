@@ -17,6 +17,12 @@ try{
  const page=await browser.newPage({viewport:{width:1000,height:800}});
  const errors=[];page.on('pageerror',e=>errors.push(e.stack));
  page.on('console',msg=>{if(msg.type()==='warning'||msg.type()==='error'||msg.text().startsWith('ntvideo-test '))note(`${msg.type()}: ${msg.text()}`);});
+ // Keep a filechooser listener for the whole test. Playwright intercepts
+ // choosers only while one is registered, and switches interception without
+ // waiting for Chrome: with only waitForEvent, the chooser opened by the o key
+ // right after the first one could open before interception was back on, and
+ // no event ever came, although the page clicked with user activation.
+ page.on('filechooser',()=>note('test: file chooser opened'));
  await page.addInitScript(()=>{
    const click=HTMLInputElement.prototype.click;
    HTMLInputElement.prototype.click=function(){
