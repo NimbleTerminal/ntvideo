@@ -32,6 +32,8 @@ jobs:
       - name: Native preflight (runtime libmpv, vet, race tests, generated-media playback)
         env:
           NTVIDEO_TEST_MPV_LOG: ${{ runner.temp }}/mpv.log
+          # The runner has no sound card, and probing PipeWire there can hang libmpv.
+          NTVIDEO_TEST_MPV_AO: "null"
         run: task ci-native
 
       - name: Show the last libmpv log after a native failure

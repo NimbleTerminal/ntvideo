@@ -17,9 +17,15 @@ import (
 
 // NTVIDEO_TEST_MPV_LOG names a file for libmpv's debug log. Each new player
 // truncates it, so after a hang it holds the stuck player's log.
+// NTVIDEO_TEST_MPV_AO picks libmpv's audio output. CI sets "null": on a runner
+// with no sound card, probing the PipeWire output can block libmpv's core
+// thread, and with it every call into libmpv, for good.
 func init() {
 	if path := os.Getenv("NTVIDEO_TEST_MPV_LOG"); path != "" {
-		mpvDebugOptions = [][2]string{{"log-file", path}, {"msg-level", "all=debug"}}
+		mpvDebugOptions = append(mpvDebugOptions, [2]string{"log-file", path}, [2]string{"msg-level", "all=debug"})
+	}
+	if ao := os.Getenv("NTVIDEO_TEST_MPV_AO"); ao != "" {
+		mpvDebugOptions = append(mpvDebugOptions, [2]string{"ao", ao})
 	}
 }
 

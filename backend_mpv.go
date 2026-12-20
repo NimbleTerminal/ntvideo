@@ -44,7 +44,7 @@ type mpvBackend struct {
 }
 
 // mpvDebugOptions are appended to every player's options. Only tests set them,
-// from NTVIDEO_TEST_MPV_LOG, to keep libmpv's log when a call into it hangs.
+// from NTVIDEO_TEST_MPV_LOG and NTVIDEO_TEST_MPV_AO.
 var mpvDebugOptions [][2]string
 
 func platformCapabilities() CapabilitySet {
