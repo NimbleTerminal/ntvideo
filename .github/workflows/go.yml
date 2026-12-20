@@ -12,6 +12,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Both preflights run libmpv: keep its log, and skip audio output probing,
+      # which can hang libmpv on a runner with no sound card.
+      NTVIDEO_TEST_MPV_LOG: /tmp/ntvideo-mpv.log
+      NTVIDEO_TEST_MPV_AO: "null"
     steps:
       - uses: actions/checkout@v7
 
@@ -30,15 +35,11 @@ jobs:
         run: task ci
 
       - name: Native preflight (runtime libmpv, vet, race tests, generated-media playback)
-        env:
-          NTVIDEO_TEST_MPV_LOG: ${{ runner.temp }}/mpv.log
-          # The runner has no sound card, and probing PipeWire there can hang libmpv.
-          NTVIDEO_TEST_MPV_AO: "null"
         run: task ci-native
 
-      - name: Show the last libmpv log after a native failure
+      - name: Show the last libmpv log after a failure
         if: failure()
-        run: tail -n 400 "$RUNNER_TEMP/mpv.log" || echo "no libmpv log"
+        run: tail -n 400 "$NTVIDEO_TEST_MPV_LOG" || echo "no libmpv log"
 
   browser:
     runs-on: ubuntu-latest
