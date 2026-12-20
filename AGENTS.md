@@ -17,7 +17,8 @@ MIGRATING.md for v0.9.0 upgrade notes and earlier compatibility changes.
 - Hosts own keys, focus, bounds, and visibility. Playback starts paused;
   showing a hidden widget must not resume playback automatically.
 - A libmpv call can block indefinitely (its core thread serializes every call).
-  Close/Keep/Release must never wait on a backend call in flight, and stalled
+  Close/Keep/Release wait for a backend call in flight only up to a short
+  grace, then leave the backend to close when the call returns; stalled
   samples must keep reporting `ErrBackendStalled` rather than hang the host.
 - Browser geometry and host registration live in `web/surface.js`. The root
   library and asset command must not acquire a Booba dependency; the example

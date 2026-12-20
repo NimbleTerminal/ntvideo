@@ -3,7 +3,7 @@
 ## v0.9.0 (2026-12-20)
 
  * **A stuck media backend no longer freezes the host:**
-   * `Model.Close`, `Keep`, `KeepOnMainScreen`, and `Release` no longer wait for a backend call that is still running. A libmpv blocked in a device or driver call used to hang the host's event loop when it quit; the backend is now closed once that call returns, and `Release` does not report its error.
+   * `Model.Close`, `Keep`, `KeepOnMainScreen`, and `Release` wait at most a short grace (250 ms) for a backend call that is still running. A libmpv blocked in a device or driver call used to hang the host's event loop when it quit. A healthy call finishes within the grace, so the backend is closed before they return and `Release` reports its close error, as before; only a backend still busy after the grace is closed later, once its call returns, and then `Release` returns nil.
    * Add `ErrBackendStalled`. A sample that has not returned after five seconds sets `Status().State` to `Failed` with this error and sends an `EventMsg`; the Model recovers by itself if the backend answers later.
    * Add `WithAudioOutput(enabled bool)`. `WithAudioOutput(false)` plays through libmpv's null audio output, so no audio device is opened; audio is still decoded and timed. On Linux, probing PipeWire where no audio session runs (over SSH, in containers, in CI) could block libmpv.
  * **CI:**

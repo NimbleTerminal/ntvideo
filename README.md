@@ -152,11 +152,13 @@ late messages to `Update`, including after closing. Closing after Keep preserves
 the retained picture. `Release() error` stops only media resources, without
 terminal output; use Close/Keep for the complete picture lifecycle.
 
-None of these wait for a media backend call that is still running: if libmpv
-is stuck, the backend is closed once that call returns, so quitting never
-freezes the host. A sample that has not returned after five seconds sets
-`Status().State` to `Failed` with `ErrBackendStalled`, and an `EventMsg` reports
-it; the Model recovers by itself if the backend answers later.
+These close the media backend before they return, and `Release` returns its
+close error. If a backend call is running, they wait for it up to a 250 ms
+grace; a backend still busy after that, such as a stuck libmpv, is closed once
+its call returns, so quitting never freezes the host. A sample that has not
+returned after five seconds sets `Status().State` to `Failed` with
+`ErrBackendStalled`, and an `EventMsg` reports it; the Model recovers by itself
+if the backend answers later.
 
 ## Headless metadata, transcripts, and frames
 
@@ -742,9 +744,9 @@ arm64 (dwarfspark: Go 1.27.4, libmpv 0.37.0, `umask 022`), `task ci-native` and
 every `task ci` step that does not need Node passed. GitHub Actions on Ubuntu
 26.04 amd64 (Go 1.27.5, libmpv 0.41.0, PipeWire 1.6.2, null audio output) passed
 both jobs repeatedly. Linux/amd64, Windows/amd64, and js/wasm builds passed.
-Stall reporting and non-blocking `Close` are covered by unit tests with a fake
-stuck backend, not by a libmpv that actually hangs. These automated Kitty checks
-do not verify a physical terminal display. Native Windows playback, audible
+Stall reporting and the bounded wait in `Close` are covered by unit tests with
+a fake backend, not by a libmpv that actually hangs. These automated Kitty
+checks do not verify a physical terminal display. Native Windows playback, audible
 output quality, real Kitty/tmux display, captions across browsers, and
 screen-reader behavior have not been manually verified.
 

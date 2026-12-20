@@ -4,7 +4,7 @@
 
 Existing public API signatures are unchanged; `ErrBackendStalled` and `WithAudioOutput` are additive. Two behaviors change:
 
-- **Closing does not wait for a running backend call.** `Close`, `Keep`, `KeepOnMainScreen`, and `Release` return at once while a sample is in flight, and the backend closes when that call returns. `Release` then returns nil instead of the backend's close error. A host that depended on libmpv being shut down when `Release` returns, for example to delete the media file at once, should allow for the short delay.
+- **Closing waits at most a short grace for a running backend call.** `Close`, `Keep`, `KeepOnMainScreen`, and `Release` still close the backend before they return, and `Release` still returns its close error, unless a backend call is still running after a 250 ms grace. Only then, with a stuck backend such as libmpv blocked in a device call, do they return without it: `Release` returns nil, and the backend closes once that call returns. A host that deletes the media file right after `Release`, for example a temporary copy on Windows, needs to allow for that only when the backend was stuck.
 - **A stalled backend is reported.** `Status().State` can now be `Failed` with `ErrBackendStalled`, and later return to playback states if the backend answers. Hosts that treat every `Failed` as final should check for this error. Headless hosts that need no sound can pass `WithAudioOutput(false)` to avoid the audio-device probe that causes most stalls.
 
 ## Upgrading to v0.8.0

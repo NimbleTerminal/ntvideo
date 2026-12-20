@@ -62,6 +62,11 @@ type stallMsg struct {
 // healthy; a libmpv core blocked in a device or driver call does not.
 var sampleStallTimeout = 5 * time.Second
 
+// closeGrace bounds how long closing waits for a backend call in flight before
+// leaving the backend to be closed once that call returns. A healthy sample
+// takes a few milliseconds; a stuck one costs the host this one pause.
+var closeGrace = 250 * time.Millisecond
+
 // EventMsg is emitted after a backend sample changes Status. Applications can
 // inspect it or read Status after forwarding messages. IDs distinguish widgets.
 type EventMsg struct {
@@ -536,9 +541,10 @@ func (m *Model) placeholderLabel(cols int) string {
 
 // Release stops media resources without terminal output. It is safe after
 // Program.Run returns. Use Close or Keep before quitting to finish presentation.
-// It does not wait for a backend call that is still running, such as a stuck
-// libmpv: that backend is closed once the call returns, and its error is not
-// reported.
+// It returns once the backend is closed, with its close error. If a backend
+// call is still running, it waits up to a short grace for it; a backend still
+// busy after that, such as a stuck libmpv, is closed once the call returns,
+// and Release returns nil without waiting for it.
 func (m *Model) Release() error {
 	if m.closed {
 		return nil

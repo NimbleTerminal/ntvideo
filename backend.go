@@ -136,10 +136,13 @@ func (e *engine) sample(w, h int) (s Status, img image.Image) {
 	return s, img
 }
 
-// close releases the backend without waiting for a backend call in flight,
-// which holds mu: a libmpv call that never returns must not freeze the host's
-// event loop, which calls close. Such a backend is closed by a goroutine once
-// that call returns; if it never does, the goroutine and backend are leaked.
+// close releases the backend and returns its close error. A sample holds mu
+// while it calls the backend, so close waits up to closeGrace for that call:
+// a healthy one takes milliseconds, and the backend is then closed before
+// close returns. A call still running after the grace, such as libmpv stuck in
+// a device call, must not freeze the host's event loop, which calls close:
+// close returns nil, and the backend is closed once that call returns. If it
+// never does, the goroutine waiting for it and the backend are leaked.
 func (e *engine) close() error {
 	e.queueMu.Lock()
 	if e.closed {
@@ -150,16 +153,24 @@ func (e *engine) close() error {
 	e.pending = nil
 	e.poster = nil
 	e.queueMu.Unlock()
-	if !e.mu.TryLock() {
-		go func() {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			_ = e.closeBackend()
-		}()
+	if e.mu.TryLock() {
+		defer e.mu.Unlock()
+		return e.closeBackend()
+	}
+	done := make(chan error, 1)
+	go func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		done <- e.closeBackend()
+	}()
+	timer := time.NewTimer(closeGrace)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
 		return nil
 	}
-	defer e.mu.Unlock()
-	return e.closeBackend()
 }
 
 // closeBackend closes and drops the backend. The caller holds mu.

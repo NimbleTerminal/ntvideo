@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -474,44 +475,94 @@ func TestLoadAudioAfterVideoDropsLastFrame(t *testing.T) {
 	}
 }
 
-// stuckBackend blocks its first Poll until release is closed, as a libmpv
-// whose core thread is stuck blocks every call.
+// stuckBackend blocks its first Poll, as a libmpv whose core thread is busy
+// blocks every call: for hold if it is set, else until release is closed.
 type stuckBackend struct {
 	fakeBackend
-	once            sync.Once
-	entered         chan struct{}
-	release, closed chan struct{}
+	once     sync.Once
+	entered  chan struct{}
+	release  chan struct{}
+	hold     time.Duration
+	closeErr error
+	closes   atomic.Int32
+	closed   chan struct{} // closed by the first Close
 }
 
 func newStuckBackend() *stuckBackend {
 	return &stuckBackend{fakeBackend: fakeBackend{status: Status{State: Paused}}, entered: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
 }
 func (b *stuckBackend) Poll() (Status, error) {
-	b.once.Do(func() { close(b.entered) })
-	<-b.release
+	first := false
+	b.once.Do(func() { first = true; close(b.entered) })
+	if first {
+		if b.hold > 0 {
+			time.Sleep(b.hold)
+		} else {
+			<-b.release
+		}
+	}
 	return b.status, nil
 }
-func (b *stuckBackend) Close() error { close(b.closed); return nil }
+func (b *stuckBackend) Close() error {
+	if b.closes.Add(1) == 1 {
+		close(b.closed)
+	}
+	return b.closeErr
+}
 
-// Close runs on the host's event loop: a stuck backend must not freeze it.
-func TestCloseDoesNotWaitForStuckBackend(t *testing.T) {
-	m, _ := fakeModel()
-	b := newStuckBackend()
+// sampling starts a sample on m in the background and returns once it is
+// inside the backend's Poll.
+func sampling(m *Model, b *stuckBackend) {
 	m.engine.b = b
 	go m.sample()()
 	<-b.entered
-	returned := make(chan struct{})
-	go func() { m.Close(); close(returned) }()
-	select {
-	case <-returned:
-	case <-time.After(time.Second):
-		close(b.release)
-		t.Fatal("Close waited for a stuck backend")
+}
+
+// Closing during a healthy sample waits for it, so the backend is closed and
+// its error reported when Release returns.
+func TestReleaseWaitsForHealthySample(t *testing.T) {
+	m, _ := fakeModel()
+	b := newStuckBackend()
+	b.hold = 20 * time.Millisecond
+	b.closeErr = errors.New("close failed")
+	sampling(m, b)
+	if err := m.Release(); !errors.Is(err, b.closeErr) {
+		t.Fatalf("Release = %v, want the backend's close error", err)
 	}
-	select {
-	case <-b.closed:
+	if n := b.closes.Load(); n != 1 {
+		t.Fatalf("backend closed %d times before Release returned", n)
+	}
+}
+
+func TestCloseWaitsForHealthySample(t *testing.T) {
+	m, _ := fakeModel()
+	b := newStuckBackend()
+	b.hold = 20 * time.Millisecond
+	sampling(m, b)
+	m.Close()
+	if n := b.closes.Load(); n != 1 {
+		t.Fatalf("backend closed %d times before Close returned", n)
+	}
+}
+
+// Close runs on the host's event loop: a stuck backend may delay it by the
+// grace, but must not freeze it.
+func TestReleaseDoesNotWaitForStuckBackend(t *testing.T) {
+	defer func(d time.Duration) { closeGrace = d }(closeGrace)
+	closeGrace = 50 * time.Millisecond
+	m, _ := fakeModel()
+	b := newStuckBackend()
+	b.closeErr = errors.New("close failed")
+	sampling(m, b)
+	start := time.Now()
+	if err := m.Release(); err != nil {
+		t.Fatalf("Release = %v, want nil while the backend is stuck", err)
+	}
+	if took := time.Since(start); took < closeGrace || took > closeGrace+time.Second {
+		t.Fatalf("Release took %v with a %v grace", took, closeGrace)
+	}
+	if n := b.closes.Load(); n != 0 {
 		t.Fatal("backend closed while its call was still running")
-	default:
 	}
 	close(b.release)
 	select {
@@ -519,8 +570,32 @@ func TestCloseDoesNotWaitForStuckBackend(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("backend not closed after its call returned")
 	}
+	time.Sleep(20 * time.Millisecond)
+	if n := b.closes.Load(); n != 1 {
+		t.Fatalf("backend closed %d times", n)
+	}
 	if err := m.Release(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With no call in flight, close takes the lock at once: it closes the backend
+// and reports its error, and closing again does nothing.
+func TestEngineCloseIdle(t *testing.T) {
+	if err := (&engine{}).close(); err != nil {
+		t.Fatalf("close with no backend = %v", err)
+	}
+	b := newStuckBackend()
+	b.closeErr = errors.New("close failed")
+	e := &engine{b: b}
+	if err := e.close(); !errors.Is(err, b.closeErr) {
+		t.Fatalf("close = %v, want the backend's close error", err)
+	}
+	if err := e.close(); err != nil {
+		t.Fatalf("second close = %v", err)
+	}
+	if n := b.closes.Load(); n != 1 {
+		t.Fatalf("backend closed %d times", n)
 	}
 }
 
