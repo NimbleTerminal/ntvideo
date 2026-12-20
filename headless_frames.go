@@ -93,7 +93,7 @@ func extractFrames(ctx context.Context, path string, times []time.Duration, opts
 	}
 	var filters, inputs []string
 	for i := range unique {
-		filter := fmt.Sprintf("[%d:v:0]trim=end_frame=1,setpts=PTS-STARTPTS", i)
+		filter := fmt.Sprintf("[%d:%d]trim=end_frame=1,setpts=PTS-STARTPTS", i, info.videoIndex)
 		if scale {
 			filter += fmt.Sprintf(",scale=w='min(iw,%d)':h='min(ih,%d)':force_original_aspect_ratio=decrease", w, h)
 		}

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,8 +20,22 @@ type MediaInfo struct {
 	Width, Height          int
 	VideoCodec, AudioCodec string
 	HasAudio               bool
+	HasCover               bool  // an attached picture (disposition attached_pic)
+	SampleRate, Channels   int   // the first audio stream's
+	BitRate                int64 // bits/s: the first audio stream's, else the format's
+	Tags                   Tags
 	Subtitles              []SubtitleStream
+
+	videoIndex int         // absolute stream index matching Width and Height
+	cover      coverStream // the first attached picture, for Cover
 }
+
+// coverStream locates an attached picture: its container stream index and size.
+type coverStream struct{ index, width, height int }
+
+// Tags are the descriptive tags of an audio or video file, each plain text of
+// at most 256 runes (no escapes or bidirectional controls).
+type Tags struct{ Title, Artist, Album, Track, Date, Genre string }
 
 // SubtitleStream describes a container stream. Index is its subtitle-only
 // ordinal (0:s:N); StreamIndex is its absolute container stream index.
@@ -42,7 +57,8 @@ type HeadlessOptions struct {
 	// SubtitleStream selects the zero-based subtitle ordinal for Cues.
 	SubtitleStream int
 	// MaxFrameWidth/Height bound output images, preserving aspect ratio.
-	// Frames defaults to 640x360; FrameAt retains source size when both are zero.
+	// Frames defaults to 640x360; FrameAt retains source size when both are zero;
+	// Cover uses 2048 for either that is zero.
 	MaxFrameWidth, MaxFrameHeight int
 }
 
@@ -113,29 +129,32 @@ func Probe(ctx context.Context, path string, opts HeadlessOptions) (MediaInfo, e
 	if tool == "" {
 		tool = "ffprobe"
 	}
-	data, err := opts.runTool(ctx, path, tool, 1<<20, "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration:stream=index,codec_type,codec_name,width,height,duration:stream_tags=language,title,handler_name:stream_disposition=default,forced", "-of", "json", path)
+	const tagNames = "title,artist,album,track,date,genre"
+	data, err := opts.runTool(ctx, path, tool, 1<<20, "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration,bit_rate:format_tags="+tagNames+":stream=index,codec_type,codec_name,width,height,duration,sample_rate,channels,bit_rate:stream_tags=language,handler_name,"+tagNames+":stream_disposition=default,forced,attached_pic", "-of", "json", path)
 	if err != nil {
 		return MediaInfo{}, err
 	}
 	var raw struct {
 		Format struct {
-			Duration string `json:"duration"`
+			Duration string            `json:"duration"`
+			BitRate  string            `json:"bit_rate"`
+			Tags     map[string]string `json:"tags"`
 		} `json:"format"`
 		Streams []struct {
-			Index    int    `json:"index"`
-			Type     string `json:"codec_type"`
-			Codec    string `json:"codec_name"`
-			Width    int    `json:"width"`
-			Height   int    `json:"height"`
-			Duration string `json:"duration"`
-			Tags     struct {
-				Language string `json:"language"`
-				Title    string `json:"title"`
-				Handler  string `json:"handler_name"`
-			} `json:"tags"`
+			Index       int               `json:"index"`
+			Type        string            `json:"codec_type"`
+			Codec       string            `json:"codec_name"`
+			Width       int               `json:"width"`
+			Height      int               `json:"height"`
+			Duration    string            `json:"duration"`
+			SampleRate  string            `json:"sample_rate"`
+			Channels    int               `json:"channels"`
+			BitRate     string            `json:"bit_rate"`
+			Tags        map[string]string `json:"tags"`
 			Disposition struct {
-				Default int `json:"default"`
-				Forced  int `json:"forced"`
+				Default     int `json:"default"`
+				Forced      int `json:"forced"`
+				AttachedPic int `json:"attached_pic"`
 			} `json:"disposition"`
 		} `json:"streams"`
 	}
@@ -149,35 +168,86 @@ func Probe(ctx context.Context, path string, opts HeadlessOptions) (MediaInfo, e
 		}
 		return time.Duration(v * float64(time.Second))
 	}
+	number := func(s string) int64 {
+		v, _ := strconv.ParseInt(s, 10, 64)
+		return max(v, 0)
+	}
 	info := MediaInfo{Duration: duration(raw.Format.Duration)}
+	var streamDuration time.Duration // the longest audio or video stream
+	var audioTags map[string]string
 	for _, s := range raw.Streams {
-		if s.Type == "subtitle" {
-			if s.Tags.Title == "" {
-				s.Tags.Title = s.Tags.Handler
+		tag := func(name string) string { return tagValue(s.Tags, name) }
+		switch {
+		case s.Type == "subtitle":
+			title := tag("title")
+			if title == "" {
+				title = tag("handler_name")
 			}
-			info.Subtitles = append(info.Subtitles, SubtitleStream{Index: len(info.Subtitles), StreamIndex: s.Index, Codec: s.Codec, Language: captionPlainText(s.Tags.Language), Title: captionPlainText(s.Tags.Title), Default: s.Disposition.Default != 0, Forced: s.Disposition.Forced != 0})
-		}
-		if s.Type == "video" {
+			info.Subtitles = append(info.Subtitles, SubtitleStream{Index: len(info.Subtitles), StreamIndex: s.Index, Codec: s.Codec, Language: captionPlainText(tag("language")), Title: captionPlainText(title), Default: s.Disposition.Default != 0, Forced: s.Disposition.Forced != 0})
+		case s.Type == "video" && s.Disposition.AttachedPic != 0:
+			// A cover is a picture, not video: no dimension check, no duration.
+			if !info.HasCover {
+				info.cover = coverStream{s.Index, s.Width, s.Height}
+			}
+			info.HasCover = true
+		case s.Type == "video":
 			if err = checkDimensions(s.Width, s.Height, opts.Limits); err != nil {
 				return MediaInfo{}, err
 			}
 			if info.VideoCodec == "" {
+				info.videoIndex = s.Index
 				info.VideoCodec = s.Codec
 				info.Width = s.Width
 				info.Height = s.Height
 			}
-		}
-		if s.Type == "audio" {
-			info.HasAudio = true
-			if info.AudioCodec == "" {
+			streamDuration = max(streamDuration, duration(s.Duration))
+		case s.Type == "audio":
+			if !info.HasAudio {
 				info.AudioCodec = s.Codec
+				info.SampleRate = int(min(number(s.SampleRate), math.MaxInt32))
+				info.Channels = max(s.Channels, 0)
+				info.BitRate = number(s.BitRate)
+				audioTags = s.Tags
 			}
+			info.HasAudio = true
+			streamDuration = max(streamDuration, duration(s.Duration))
 		}
-		if info.Duration == 0 {
-			info.Duration = duration(s.Duration)
+	}
+	if info.Duration == 0 {
+		info.Duration = streamDuration
+	}
+	if info.BitRate == 0 {
+		info.BitRate = number(raw.Format.BitRate)
+	}
+	for _, field := range []struct {
+		name string
+		dst  *string
+	}{{"title", &info.Tags.Title}, {"artist", &info.Tags.Artist}, {"album", &info.Tags.Album}, {"track", &info.Tags.Track}, {"date", &info.Tags.Date}, {"genre", &info.Tags.Genre}} {
+		*field.dst = tagText(tagValue(raw.Format.Tags, field.name))
+		if *field.dst == "" {
+			*field.dst = tagText(tagValue(audioTags, field.name))
 		}
 	}
 	return info, nil
+}
+
+// tagValue finds a tag by name whatever its case: Vorbis comments are upper-case.
+func tagValue(tags map[string]string, name string) string {
+	for k, v := range tags {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return ""
+}
+
+// tagText makes a tag plain, one line and at most 256 runes.
+func tagText(s string) string {
+	s = strings.Join(strings.Fields(captionPlainText(s)), " ")
+	if r := []rune(s); len(r) > 256 {
+		s = strings.TrimSpace(string(r[:256]))
+	}
+	return s
 }
 
 // FrameAt decodes one frame at or after t without a terminal or libmpv. It uses
