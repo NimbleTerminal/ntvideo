@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v0.10.0 (unreleased)
+## v0.10.0 (2026-12-23)
 
  * **The worker plays bytes as they arrive:**
    * `ServeWorker` and `NewWorkerDecoder` accept `ntmediabox.Client.OpenStream` on macOS and Linux. A host that fetches live or segmented media itself can play it without staging a file. libmpv reads the bytes from a pipe that the worker owns, so its sandbox and source restrictions are unchanged.
