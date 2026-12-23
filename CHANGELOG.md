@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v0.10.0 (unreleased)
+
+ * **The worker plays bytes as they arrive:**
+   * `ServeWorker` and `NewWorkerDecoder` accept `ntmediabox.Client.OpenStream` on macOS and Linux. A host that fetches live or segmented media itself can play it without staging a file. libmpv reads the bytes from a pipe that the worker owns, so its sandbox and source restrictions are unchanged.
+   * Read-ahead is limited to 32 MiB or 30 seconds, and played media is dropped, so a stream of any length uses bounded memory. Picture limits apply as they do to files.
+   * `Model`, `Player`, and the headless functions still accept only local files.
+ * **Dependencies:**
+   * Update `ntmediabox` to v0.5.0.
+
 ## v0.9.0 (2026-12-20)
 
  * **A stuck media backend no longer freezes the host:**

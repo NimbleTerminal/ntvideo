@@ -72,6 +72,9 @@ func newBackend(c config) (backend, error) {
 	if c.nativeCaptionOverlay {
 		opts = append(opts, [2]string{"sub-visibility", "no"})
 	}
+	if c.stream != nil {
+		opts = append(opts, streamOptions...)
+	}
 	opts = append(opts, mpvDebugOptions...)
 	if c.disableHW {
 		opts = append(opts, [2]string{"hwdec", "no"})
@@ -199,11 +202,15 @@ func (b *mpvBackend) notifyRender() {
 }
 func (b *mpvBackend) Load(s Source) error {
 	s = cloneSource(s)
-	path, err := validateLocalFile(s.URL, b.cfg.limits)
-	if err != nil {
-		return err
+	if b.cfg.stream != nil {
+		s.URL = streamURL(b.cfg.stream)
+	} else {
+		path, err := validateLocalFile(s.URL, b.cfg.limits)
+		if err != nil {
+			return err
+		}
+		s.URL = path
 	}
-	s.URL = path
 	normLimits := b.cfg.limits.normalized()
 	inlineExts := make([]string, len(s.Captions))
 	hasInline := false

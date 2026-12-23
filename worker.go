@@ -829,6 +829,8 @@ type workerDecoder struct {
 	b            backend
 	closed       bool
 	captionNames map[string]bool
+
+	streamIn, streamOut *os.File // both ends of a stream's pipe, or nil
 }
 
 func isBareFilename(name string) bool {
@@ -862,29 +864,12 @@ func (d *workerDecoder) Load(req ntmediabox.OpenRequest) error {
 			Default:  c.Default,
 		}
 	}
-	lim := d.opts.Limits.normalized()
-	if req.Limits.MaxFileBytes > 0 {
-		lim.MaxFileBytes = min(lim.MaxFileBytes, req.Limits.MaxFileBytes)
-	}
-	if req.Limits.MaxWidth > 0 {
-		lim.MaxWidth = min(lim.MaxWidth, req.Limits.MaxWidth)
-	}
-	if req.Limits.MaxHeight > 0 {
-		lim.MaxHeight = min(lim.MaxHeight, req.Limits.MaxHeight)
-	}
-	if req.Limits.MaxPixels > 0 {
-		lim.MaxPixels = min(lim.MaxPixels, req.Limits.MaxPixels)
-	}
-
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return ErrClosed
 	}
-	if d.b != nil {
-		_ = d.b.Close()
-		d.b = nil
-	}
+	_ = d.unload()
 	libraryPath, err := workerLibraryPath(d.dir, d.opts.LibraryPath)
 	if err != nil {
 		return err
@@ -902,7 +887,7 @@ func (d *workerDecoder) Load(req ntmediabox.OpenRequest) error {
 		loop:                 req.Loop,
 		autoplay:             req.Autoplay,
 		nativeCaptionOverlay: req.CaptionOverlay,
-		limits:               lim,
+		limits:               d.limits(req.Limits),
 	})
 	if err != nil {
 		return err
@@ -1008,12 +993,7 @@ func (d *workerDecoder) Frame(w, h int) ([]byte, int, int, error) {
 func (d *workerDecoder) Unload() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.b == nil {
-		return nil
-	}
-	err := d.b.Close()
-	d.b = nil
-	return err
+	return d.unload()
 }
 
 func (d *workerDecoder) Close() error {
@@ -1023,10 +1003,7 @@ func (d *workerDecoder) Close() error {
 		return nil
 	}
 	d.closed = true
-	if d.b == nil {
-		return nil
-	}
-	return d.b.Close()
+	return d.unload()
 }
 
 func pixelsToRGBA(img image.Image) ([]byte, int, int) {

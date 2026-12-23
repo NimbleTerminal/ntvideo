@@ -1,5 +1,11 @@
 # Migration guide
 
+## Upgrading to v0.10.0
+
+Existing public API signatures are unchanged. The worker's decoder additionally implements `ntmediabox.StreamDecoder`.
+
+- **Update `ntmediabox` to v0.5.0 in the host and rebuild the worker with it.** A worker built before v0.10.0 ends the connection when a host calls `Client.OpenStream`. Playing files is unchanged in either direction.
+
 ## Upgrading to v0.9.0
 
 Existing public API signatures are unchanged; `ErrBackendStalled` and `WithAudioOutput` are additive. Two behaviors change:

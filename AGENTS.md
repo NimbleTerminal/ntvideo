@@ -11,6 +11,9 @@ MIGRATING.md for v0.9.0 upgrade notes and earlier compatibility changes.
 - Native media uses goffi, not cgo or purego. Preserve pure-Go builds and
   graceful startup when libmpv is missing. Keep native sources local-only and
   retain decoder configuration restrictions and resource limits.
+- The worker's byte streams (`worker_stream.go`) are the one source that is not
+  a file. Only `LoadStream` makes an `fd://` address, from a pipe it owns; keep
+  its closing order (write end, libmpv, read end) and `streamOptions` bounds.
 - Use ntpicture for native presentation, shared terminal sessions, image IDs,
   and Close/Keep cleanup. Preserve asynchronous presentation pacing and stale
   frame rejection when seeking, resizing, hiding, or switching modes.

@@ -693,6 +693,15 @@ alongside the host when upgrading; custom
 workers using only `NewWorkerDecoder` with `ntmediabox.Serve` do not serve cue
 metadata. Use `ServeWorker` to support both protocols.
 
+On macOS and Linux the worker also plays **bytes as they arrive**, for a host
+that fetches live or segmented media itself. Drive the worker with an
+`ntmediabox.Client` and call `OpenStream`, then write MPEG-TS, fragmented MP4, or
+another container that can be read from start to end. The worker holds at most
+32 MiB or 30 seconds ahead of the picture and keeps nothing it has played.
+`Status` reports `Buffering` while bytes are late and `Ended` after the last one.
+A stream cannot seek, and `Model`, `Player`, and the headless functions still
+accept only local files: no address or descriptor can be named as a source.
+
 Library paths and FFmpeg executable paths must come from trusted host settings.
 `PlayerOptions.LibraryPath` selects an explicit libmpv for `Player` or a custom
 worker decoder. Worker volume and mute status reflect host preferences; its audio

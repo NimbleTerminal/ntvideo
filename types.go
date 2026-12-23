@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"os"
 	"time"
 
 	"nimbleterminal.dev/ntpicture"
@@ -113,6 +114,7 @@ type config struct {
 	useWorker                     bool
 	worker                        WorkerConfig
 	workerStart                   workerStarter
+	stream                        *os.File // the worker's pipe to play instead of a file (LoadStream)
 }
 type Option func(*config)
 
