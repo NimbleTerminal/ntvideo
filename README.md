@@ -699,6 +699,15 @@ that fetches live or segmented media itself. Drive the worker with an
 another container that can be read from start to end. The worker holds at most
 32 MiB or 30 seconds ahead of the picture and keeps nothing it has played.
 `Status` reports `Buffering` while bytes are late and `Ended` after the last one.
+On macOS the host can also have a stream's sound. Handshake with
+`ntmediabox.KindAV` instead of `KindVideo` (a host with its own dispatch sets
+`PlayerOptions.StreamAudio`), and set `ClientOptions.OnAudioState` and `OnAudio`.
+Sound comes as 48 kHz, 16-bit stereo, half a second before it is due on the clock
+of `Status.Position`; playing it is up to the host. It is decoded beside libmpv
+by the FFmpeg libraries that libmpv itself uses, from MPEG-TS and MP4 only.
+Where their versions are not the ones this was checked with, or the sound cannot
+be decoded, `OnAudioState` says why, and the picture plays without it.
+
 A stream cannot seek, and `Model`, `Player`, and the headless functions still
 accept only local files: no address or descriptor can be named as a source.
 

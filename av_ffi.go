@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"syscall"
 	"unsafe"
 
 	"github.com/go-webgpu/goffi/ffi"
@@ -32,12 +33,23 @@ const (
 	avStreamDiscard     = 68
 	avPacketSize        = 32
 	avPacketStreamIndex = 36
+	avParametersCodec   = 4  // AVCodecParameters.codec_id
+	avFrameData         = 96 // extended_data
+	avFrameSamples      = 112
+	avFrameFormat       = 116
+	avFrameRate         = 180
+	avFrameBestTime     = 304 // best_effort_timestamp
+	avFrameLayout       = 384 // ch_layout, a channelLayout
 )
 
 const (
+	avErrorAgain     = -int32(syscall.EAGAIN)
 	avMediaTypeAudio = 1
 	avDiscardAll     = 48
 	avErrorEOF       = -541478725
+	avChannelsNative = 1 // AV_CHANNEL_ORDER_NATIVE
+	avSampleS16      = 1
+	avNoTime         = -1 << 63
 )
 
 func avInt32(p unsafe.Pointer, offset uintptr) int32 { return *(*int32)(unsafe.Add(p, offset)) }
@@ -117,6 +129,22 @@ func openAVLibrary(libmpvPath string) (*avLibrary, error) {
 		{"avcodec_parameters_alloc", ptr, nil},
 		{"avcodec_parameters_copy", integer, args(ptr, ptr)},
 		{"avcodec_parameters_free", void, args(ptr)},
+		{"avcodec_find_decoder", ptr, args(integer)},
+		{"avcodec_alloc_context3", ptr, args(ptr)},
+		{"avcodec_parameters_to_context", integer, args(ptr, ptr)},
+		{"av_opt_set", integer, args(ptr, ptr, ptr, integer)},
+		{"avcodec_open2", integer, args(ptr, ptr, ptr)},
+		{"avcodec_send_packet", integer, args(ptr, ptr)},
+		{"avcodec_receive_frame", integer, args(ptr, ptr)},
+		{"avcodec_free_context", void, args(ptr)},
+		{"av_frame_alloc", ptr, nil},
+		{"av_frame_free", void, args(ptr)},
+		{"swr_alloc_set_opts2", integer, args(ptr, ptr, integer, integer, ptr, integer, integer, integer, ptr)},
+		{"swr_init", integer, args(ptr)},
+		{"swr_get_delay", types.SInt64TypeDescriptor, args(ptr, types.SInt64TypeDescriptor)},
+		{"swr_get_out_samples", integer, args(ptr, integer)},
+		{"swr_convert", integer, args(ptr, ptr, integer, ptr, integer)},
+		{"swr_free", void, args(ptr)},
 	} {
 		if err := lib.find(f); err != nil {
 			lib.close()

@@ -161,6 +161,22 @@ func (b *mpvBackend) number(name string) float64 {
 	b.recordControlError(err)
 	return value
 }
+
+// streamClock returns time-pos, and what libmpv subtracts from the stream's own
+// times to get it. That can be negative. ok is false until both are known, which
+// number cannot tell from 0.
+func (b *mpvBackend) streamClock() (pos, start time.Duration, ok bool) {
+	var values [2]float64
+	for i, name := range []string{"time-pos", "demuxer-start-time"} {
+		n, format, value := cstring(name), int32(5), unsafe.Pointer(&values[i])
+		code, err := b.lib.fn("mpv_get_property").integer(unsafe.Pointer(&b.handle), unsafe.Pointer(&n), unsafe.Pointer(&format), unsafe.Pointer(&value))
+		b.recordControlError(err)
+		if err != nil || code < 0 || math.IsNaN(values[i]) || math.Abs(values[i]) > 1e9 {
+			return 0, 0, false
+		}
+	}
+	return time.Duration(values[0] * float64(time.Second)), time.Duration(values[1] * float64(time.Second)), true
+}
 func (b *mpvBackend) flag(name string) bool {
 	n := cstring(name)
 	format := int32(3)

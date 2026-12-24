@@ -97,8 +97,48 @@ func (b beeps) clip(t *testing.T) []byte {
 		args = append(args, "-c:a", "aac", "-b:a", "128k")
 	}
 	args = append(args, b.sound...)
-	args = append(args, "-output_ts_offset", fmt.Sprint(b.from.Seconds()))
-	return runFFmpeg(t, append(args, container(b.format)...)...)
+	if b.format == "ts" {
+		args = append(args, "-output_ts_offset", fmt.Sprint(b.from.Seconds()))
+	}
+	clip := runFFmpeg(t, append(args, container(b.format)...)...)
+	if b.format == "fmp4" {
+		delayFragments(t, clip, uint64(b.from/time.Second))
+	}
+	return clip
+}
+
+// delayFragments moves the times of a fragmented MP4, which ffmpeg always
+// starts at zero.
+func delayFragments(t *testing.T, clip []byte, seconds uint64) {
+	t.Helper()
+	scales := map[uint32]uint64{} // the units in a second, by track
+	var track uint32
+	var walk func(b []byte)
+	walk = func(b []byte) {
+		for len(b) >= 8 {
+			n := binary.BigEndian.Uint32(b)
+			body := b[8:n]
+			switch string(b[4:8]) {
+			case "moov", "trak", "mdia", "moof", "traf":
+				walk(body)
+			case "tkhd", "mdhd": // version 0, as ffmpeg writes them
+				if v := binary.BigEndian.Uint32(body[12:]); string(b[4:8]) == "tkhd" {
+					track = v
+				} else {
+					scales[track] = uint64(v)
+				}
+			case "tfhd":
+				track = binary.BigEndian.Uint32(body[4:])
+			case "tfdt":
+				if body[0] != 1 || scales[track] == 0 {
+					t.Fatalf("a fragment of track %d without 64-bit times", track)
+				}
+				binary.BigEndian.PutUint64(body[4:], binary.BigEndian.Uint64(body[4:])+seconds*scales[track])
+			}
+			b = b[n:]
+		}
+	}
+	walk(clip)
 }
 
 // readAll has a stream's sound read to its end without decoding it.

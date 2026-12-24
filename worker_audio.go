@@ -50,6 +50,9 @@ type streamAudio struct {
 	track       *soundTrack
 	packets     []unsafe.Pointer // AVPacket
 	packetBytes int
+
+	decoder soundDecoder
+	gaveUp  bool // what was read before is not played either
 }
 
 // startStreamAudio never fails: what goes wrong becomes its reason.
@@ -207,10 +210,8 @@ func (a *streamAudio) close() {
 	if a.out != nil {
 		_ = a.out.Close()
 	}
-	for _, p := range a.packets {
-		a.lib.freePacket(p)
-	}
-	a.packets = nil
+	a.dropPackets()
+	a.decoder.free(a.lib)
 	if a.track != nil {
 		a.lib.free("avcodec_parameters_free", &a.track.parameters)
 		a.track = nil
@@ -218,10 +219,23 @@ func (a *streamAudio) close() {
 	a.lib.close()
 }
 
+func (a *streamAudio) dropPackets() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, p := range a.packets {
+		a.lib.freePacket(p)
+	}
+	a.packets, a.packetBytes = nil, 0
+}
+
 // push gives a packet to the decoder's side.
 func (a *streamAudio) push(packet unsafe.Pointer) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.stopped() { // the decoder has given up, and takes no more
+		a.lib.freePacket(packet)
+		return nil
+	}
 	a.packets = append(a.packets, packet)
 	a.packetBytes += int(avInt32(packet, avPacketSize)) + soundPacketCost
 	if a.packetBytes > maxSoundPackets {

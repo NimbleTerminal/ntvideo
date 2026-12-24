@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Unreleased
+
+ * **The worker can give a stream's sound to its host (macOS):**
+   * `ServeWorker` accepts `ntmediabox.KindAV` sessions, and `PlayerOptions.StreamAudio` asks `NewWorkerDecoder` for the same. The host gets 48 kHz stereo samples with their times on the clock of `Status.Position`, half a second early. The worker still opens no audio device.
+   * Sound is decoded beside libmpv, by the FFmpeg libraries that libmpv uses. The picture never waits for it. An FFmpeg whose major versions were not checked, or sound that cannot be decoded, gives a reason instead of sound.
+
 ## v0.10.0 (2026-12-23)
 
  * **The worker plays bytes as they arrive:**

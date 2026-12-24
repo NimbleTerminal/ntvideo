@@ -775,13 +775,20 @@ func toWorkerState(s State) ntmediabox.State {
 	}
 }
 
-// ServeWorker runs the worker side of an ntmediabox connection for kind "video",
-// reading files only by bare name from dir with hardware decoding and audio off.
+// ServeWorker runs the worker side of an ntmediabox connection for the kinds
+// ntmediabox.KindVideo and KindAV, reading files only by bare name from dir with
+// hardware decoding and libmpv's audio off. In a KindAV session the host gets the
+// sound of streams, and opts.StreamAudio has no say.
 // It also serves bounded caption-cue metadata over the ntmediabox render protocol
 // on a separate connection, without loading libmpv.
 func ServeWorker(conn io.ReadWriter, dir string, opts PlayerOptions) error {
 	return serveWorker(conn, dir, func(kind string) (ntmediabox.Decoder, error) {
-		if kind != "video" {
+		switch kind {
+		case ntmediabox.KindVideo:
+			opts.StreamAudio = false
+		case ntmediabox.KindAV:
+			opts.StreamAudio = true
+		default:
 			return nil, errors.New("ntvideo: unknown worker media kind")
 		}
 		return NewWorkerDecoder(dir, opts), nil
@@ -945,6 +952,7 @@ func (d *workerDecoder) Status() (ntmediabox.Status, error) {
 		if err == nil && s.Err != nil {
 			err = s.Err
 		}
+		d.audio.tick(b)
 		ms.State = toWorkerState(s.State)
 		ms.Position = s.CurrentTime
 		ms.Duration = s.Duration

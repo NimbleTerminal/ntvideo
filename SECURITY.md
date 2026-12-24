@@ -56,7 +56,17 @@ decoder.
 `WithWorker` decodes in a separate process. Without it, `New` and `NewPlayer`
 decode in-process. The worker plays with software decoding and audio disabled.
 Hardware decoding and audio flags in `PlayerOptions` do not turn those back on
-inside the worker.
+inside the worker. The worker never opens an audio device.
+
+A host can ask for the sound of a stream as data (`ntmediabox.KindAV`, macOS).
+The worker then decodes it with the libavformat, libavcodec, and libswresample
+that libmpv has loaded, inside the same sandbox. This reads the same untrusted
+bytes a second time, with these limits: only the `mpegts` and `mov` demuxers and
+only the `pipe` protocol; at most 8 MiB of the stream and 8 MiB of compressed
+sound waiting; at most 10 seconds of sound from one packet. FFmpeg's structs are
+read at fixed offsets, and only with the major versions they were checked for
+(libavformat 63, libavcodec 63, libavutil 61, libswresample 7). A failure of the
+sound ends the sound, not the picture.
 
 On load, the host creates a `0700` staging directory and exposes the video
 there under a bare name (`video` plus a short sanitized extension). The staged
