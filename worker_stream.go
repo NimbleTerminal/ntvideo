@@ -61,11 +61,20 @@ func (d *workerDecoder) LoadStream(req ntmediabox.StreamRequest, r io.Reader) er
 		_ = d.unload()
 		return err
 	}
-	go func() {
+	if d.opts.StreamAudio {
+		// The sound gets a copy of what libmpv gets. It takes the bytes at once
+		// or not at all, so libmpv never waits for it.
+		d.audio = startStreamAudio(libraryPath)
+		r = io.TeeReader(r, d.audio)
+	}
+	go func(audio *streamAudio) {
 		// Ends when r does, or when unload closes the pipe under it.
 		_, _ = io.Copy(in, r)
 		_ = in.Close()
-	}()
+		if audio != nil {
+			audio.CloseWrite()
+		}
+	}(d.audio)
 	return nil
 }
 
@@ -74,6 +83,10 @@ func (d *workerDecoder) LoadStream(req ntmediabox.StreamRequest, r io.Reader) er
 // the read end stays open until libmpv is gone, so that its descriptor number
 // cannot come to mean another file.
 func (d *workerDecoder) unload() error {
+	if d.audio != nil {
+		d.audio.close() // in the same order, for a pipe of its own
+		d.audio = nil
+	}
 	if d.streamIn != nil {
 		_ = d.streamIn.Close()
 	}

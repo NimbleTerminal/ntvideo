@@ -19,6 +19,7 @@ type PlayerOptions struct {
 	Limits                  Limits        // zero fields use the defaults
 	LibraryPath             string        // trusted libmpv shared library; empty uses loader defaults
 	Worker                  *WorkerConfig // optional confined out-of-process worker
+	StreamAudio             bool          // NewWorkerDecoder: decode a stream's sound for ntmediabox.KindAV sessions
 }
 
 // Player is playback without a terminal or Bubble Tea, for hosts that present

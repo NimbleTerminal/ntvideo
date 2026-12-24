@@ -830,7 +830,8 @@ type workerDecoder struct {
 	closed       bool
 	captionNames map[string]bool
 
-	streamIn, streamOut *os.File // both ends of a stream's pipe, or nil
+	streamIn, streamOut *os.File     // both ends of a stream's pipe, or nil
+	audio               *streamAudio // the stream's sound, or nil
 }
 
 func isBareFilename(name string) bool {
