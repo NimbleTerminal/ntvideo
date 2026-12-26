@@ -31,8 +31,8 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	nimbleterminal.dev/ntconfine v0.4.0 // indirect
 	nimbleterminal.dev/ntconfine/pkg/confine v0.4.0 // indirect
-	nimbleterminal.dev/ntmediabox v0.5.0 // indirect
-	nimbleterminal.dev/ntmediabox/pkg/mediabox v0.5.0 // indirect
+	nimbleterminal.dev/ntmediabox v0.6.0 // indirect
+	nimbleterminal.dev/ntmediabox/pkg/mediabox v0.6.0 // indirect
 )
 
 replace nimbleterminal.dev/ntvideo => ../..
