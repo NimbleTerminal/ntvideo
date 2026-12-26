@@ -1,5 +1,11 @@
 # Migration guide
 
+## Upgrading to v0.11.0
+
+Existing public API signatures are unchanged; `PlayerOptions.StreamAudio` is additive, and a session of `ntmediabox.KindVideo` behaves as before.
+
+- **To get a stream's sound, update `ntmediabox` to v0.6.0 in the host and rebuild the worker with it.** A worker built before v0.11.0 refuses a session of `ntmediabox.KindAV`.
+
 ## Upgrading to v0.10.0
 
 Existing public API signatures are unchanged. The worker's decoder additionally implements `ntmediabox.StreamDecoder`.

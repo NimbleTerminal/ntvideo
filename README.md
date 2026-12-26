@@ -9,7 +9,7 @@ half-block rendering. Audio belongs to the browser or the OS media backend.
 
 This is an experimental MVP, with a portable public API offering native and browser playback.
 
-For v0.10.0 changes, see the [changelog](CHANGELOG.md) and
+For v0.11.0 changes, see the [changelog](CHANGELOG.md) and
 [migration guide](MIGRATING.md). Hosts upgrading from v0.1.0 must also account
 for the v0.2.0 `Model.Close` API change.
 
@@ -755,11 +755,12 @@ task test-wasm
 task test-browser # builds the site and generates its test clip
 ```
 
-Validation for v0.10.0: on macOS arm64 (Go 1.27.5, libmpv 0.42.0), `task ci`,
-`task ci-native`, and `task test-browser` passed, including streamed playback in
-the sandboxed worker, and Chrome WASM playback, scrubber and volume controls,
-resize, geometry, and cleanup. In a Linux arm64 container, streamed playback and
-file playback in the sandboxed worker passed. Linux/amd64, Windows/amd64, and
+Validation for v0.11.0: on macOS arm64 (Go 1.27.5, libmpv 0.42.0, FFmpeg 9.1),
+`task ci`, `task ci-native`, and `task test-browser` passed, including streamed
+playback and the times of a stream's sound, and Chrome WASM playback, scrubber
+and volume controls, resize, geometry, and cleanup. In a Linux arm64 container
+(libmpv 0.40.0), streamed playback and file playback in the sandboxed worker
+passed; streams have no sound there yet. Linux/amd64, Windows/amd64, and
 js/wasm builds passed. Native playback on Linux amd64 is checked by GitHub
 Actions. Stall reporting and the bounded wait in `Close` are covered by unit
 tests with a fake backend, not by a libmpv that actually hangs. These automated
