@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 
 	"nimbleterminal.dev/ntmediabox"
 )
@@ -18,6 +19,28 @@ var streamOptions = [][2]string{
 	{"cache-secs", "30"},
 	{"demuxer-max-bytes", "32MiB"},
 	{"demuxer-max-back-bytes", "0"},
+}
+
+// liveStreamOptions follow streamOptions for a live stream, which is played as
+// it arrives. They are spelled out because libmpv's low-latency profile differs
+// between versions. A second demuxer-lavf-o replaces the first, so this one
+// repeats the whitelist.
+var liveStreamOptions = [][2]string{
+	{"demuxer-lavf-probe-info", "nostreams"},
+	{"demuxer-lavf-analyzeduration", "0.1"},
+	{"demuxer-lavf-o", "protocol_whitelist=file,fflags=+nobuffer"},
+	{"cache-pause", "no"},
+	{"video-latency-hacks", "yes"},
+	{"vd-lavc-threads", "1"},
+	{"untimed", "yes"},
+}
+
+// streamOptionsFor is the libmpv options of a stream, live or not.
+func streamOptionsFor(live bool) [][2]string {
+	if !live {
+		return streamOptions
+	}
+	return slices.Concat(streamOptions, liveStreamOptions)
 }
 
 // LoadStream implements ntmediabox.StreamDecoder. The backend reads the bytes
@@ -51,6 +74,7 @@ func (d *workerDecoder) LoadStream(req ntmediabox.StreamRequest, r io.Reader) er
 		disableAudio: true,
 		limits:       d.limits(req.Limits),
 		stream:       out,
+		live:         req.Live,
 	})
 	if err != nil {
 		d.b = nil // not a typed nil

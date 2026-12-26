@@ -114,6 +114,37 @@ func TestLoadStreamConfiguresTheBackend(t *testing.T) {
 	}
 }
 
+func TestLoadStreamPassesLive(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		d, b := streamRig(t, true)
+		if err := d.LoadStream(ntmediabox.StreamRequest{Live: live}, bytes.NewReader(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if b.cfg.live != live {
+			t.Errorf("live %v reached the backend as %v", live, b.cfg.live)
+		}
+		d.Close()
+	}
+}
+
+func TestLiveOptionsKeepTheRestrictions(t *testing.T) {
+	if got := streamOptionsFor(false); !slices.Equal(got, streamOptions) {
+		t.Fatalf("a stream that is not live: %v", got)
+	}
+	want := slices.Concat(streamOptions, [][2]string{
+		{"demuxer-lavf-probe-info", "nostreams"},
+		{"demuxer-lavf-analyzeduration", "0.1"},
+		{"demuxer-lavf-o", "protocol_whitelist=file,fflags=+nobuffer"},
+		{"cache-pause", "no"},
+		{"video-latency-hacks", "yes"},
+		{"vd-lavc-threads", "1"},
+		{"untimed", "yes"},
+	})
+	if got := streamOptionsFor(true); !slices.Equal(got, want) {
+		t.Fatalf("a live stream: %v", got)
+	}
+}
+
 // blockedReader never has anything to say until the test ends.
 type blockedReader struct{ end chan struct{} }
 

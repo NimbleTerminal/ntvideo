@@ -115,6 +115,7 @@ type config struct {
 	worker                        WorkerConfig
 	workerStart                   workerStarter
 	stream                        *os.File // the worker's pipe to play instead of a file (LoadStream)
+	live                          bool     // a live stream: the newest picture, not every picture (LoadStream)
 }
 type Option func(*config)
 

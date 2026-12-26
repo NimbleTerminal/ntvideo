@@ -73,7 +73,7 @@ func newBackend(c config) (backend, error) {
 		opts = append(opts, [2]string{"sub-visibility", "no"})
 	}
 	if c.stream != nil {
-		opts = append(opts, streamOptions...)
+		opts = append(opts, streamOptionsFor(c.live)...)
 	}
 	opts = append(opts, mpvDebugOptions...)
 	if c.disableHW {
