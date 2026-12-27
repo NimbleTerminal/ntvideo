@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v0.12.0 (2026-12-26)
+## v0.12.0 (2026-12-27)
 
  * **The worker keeps a live stream at now:**
    * A stream opened with `ntmediabox.StreamRequest{Live: true}` shows the newest picture and skips ahead after late data. `Status.Position` follows that picture and counts in the stream's own time stamps, and `Status` never reports `Buffering`. Streams that are not live behave as before.

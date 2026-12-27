@@ -817,17 +817,19 @@ task test-wasm
 task test-browser # builds the site and generates its test clip
 ```
 
-Validation for v0.11.0: on macOS arm64 (Go 1.27.5, libmpv 0.42.0, FFmpeg 9.1),
+Validation for v0.12.0: on macOS arm64 (Go 1.27.5, libmpv 0.42.0, FFmpeg 9.1),
 `task ci`, `task ci-native`, and `task test-browser` passed, including streamed
-playback and the times of a stream's sound, and Chrome WASM playback, scrubber
-and volume controls, resize, geometry, and cleanup. In a Linux arm64 container
-(libmpv 0.40.0), streamed playback and file playback in the sandboxed worker
-passed; streams have no sound there yet. Linux/amd64, Windows/amd64, and
-js/wasm builds passed. Native playback on Linux amd64 is checked by GitHub
-Actions. Stall reporting and the bounded wait in `Close` are covered by unit
-tests with a fake backend, not by a libmpv that actually hangs. These automated
-Kitty checks do not verify a physical terminal display. Native Windows playback,
-audible output quality, real Kitty/tmux display, captions across browsers, and
-screen-reader behavior have not been manually verified.
+playback, a live stream that catches up after late data, the times of a stream's
+sound, live and not, and Chrome WASM playback, scrubber and volume controls,
+resize, geometry, and cleanup. On Linux arm64 (Go 1.27.4, libmpv 0.37.0), the Go
+steps of `task ci` and `task ci-native` passed, including live streams and file
+playback in the sandboxed worker; streams have no sound there yet. Linux/amd64,
+Windows/amd64, and js/wasm builds passed. Native playback on Linux amd64 is
+checked by GitHub Actions. Stall reporting and the bounded wait in `Close` are
+covered by unit tests with a fake backend, not by a libmpv that actually hangs.
+These automated Kitty checks do not verify a physical terminal display. Native
+Windows playback, audible output quality, including a live stream's sound, real
+Kitty/tmux display, captions across browsers, and screen-reader behavior have not
+been manually verified.
 
 Repository development and validation guidance is in [AGENTS.md](AGENTS.md).
