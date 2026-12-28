@@ -154,6 +154,7 @@ const (
 
 	mpvRenderParamAPIType            = 1
 	mpvRenderParamBlockForTargetTime = 12
+	mpvRenderParamSkipRendering      = 13
 	mpvRenderParamSWSize             = 17
 	mpvRenderParamSWFormat           = 18
 	mpvRenderParamSWStride           = 19

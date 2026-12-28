@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -23,7 +24,8 @@ type mpvBackend struct {
 	cfg              config
 	stop, done       chan struct{}
 	wakeRender       chan struct{}
-	mu               sync.Mutex // Protects only frame exchange; renderer never waits on control APIs.
+	fastAsk          atomic.Bool // A live stream plays: renderer asks every liveAskInterval.
+	mu               sync.Mutex  // Protects only frame exchange; renderer never waits on control APIs.
 	width, height    int
 	latest           image.Image
 	renderErr        error
@@ -308,8 +310,17 @@ func (b *mpvBackend) Load(s Source) error {
 	}
 	return b.Pause()
 }
-func (b *mpvBackend) Play() error  { return b.property("pause", "no") }
-func (b *mpvBackend) Pause() error { return b.property("pause", "yes") }
+func (b *mpvBackend) Play() error {
+	if err := b.property("pause", "no"); err != nil {
+		return err
+	}
+	b.fastAsk.Store(b.cfg.live && (b.loading || b.loaded)) // After a failure nothing would end it.
+	return nil
+}
+func (b *mpvBackend) Pause() error {
+	b.fastAsk.Store(false)
+	return b.property("pause", "yes")
+}
 func (b *mpvBackend) step() error {
 	if b.loading || !b.loaded {
 		return nil
@@ -411,6 +422,7 @@ func (b *mpvBackend) Poll() (Status, error) {
 		}
 		if ev.ID == mpvEventEndFile {
 			b.loading = false
+			b.fastAsk.Store(false)
 			if reason != 0 {
 				b.loaded = false // Stopped or failed; keep-open retains EOF frames.
 			}
@@ -480,6 +492,7 @@ func (b *mpvBackend) Poll() (Status, error) {
 		}
 		if b.flag("eof-reached") {
 			s.State = Ended
+			b.fastAsk.Store(false) // keep-open: no end-file event says so.
 		}
 	}
 	if time.Since(b.tracksAt) > time.Second {
@@ -581,12 +594,19 @@ func (b *mpvBackend) renderLoop(ready chan<- error) {
 	ticker := time.NewTicker(time.Second / 30)
 	defer ticker.Stop()
 	oldW, oldH := 0, 0
+	var lastDraw time.Time
+	skipped := false // The newest picture was taken from libmpv but not drawn.
 	for {
+		var ask <-chan time.Time // Never ready unless a live stream plays.
+		if b.fastAsk.Load() {
+			ask = time.After(liveAskInterval)
+		}
 		select {
 		case <-b.stop:
 			return
 		case <-b.wakeRender:
 		case <-ticker.C:
+		case <-ask:
 		}
 		b.mu.Lock()
 		w, h, redraw := b.width, b.height, b.redraw
@@ -597,7 +617,20 @@ func (b *mpvBackend) renderLoop(ready chan<- error) {
 			b.recordRenderError(err)
 			return
 		}
-		if flags&1 == 0 && !redraw && w == oldW && h == oldH {
+		if b.cfg.live {
+			draw, skip := liveDraw(flags&1 != 0, redraw || w != oldW || h != oldH, skipped, time.Since(lastDraw))
+			if skip {
+				taken, broken := b.skipPicture(renderer)
+				if broken {
+					return
+				}
+				skipped = skipped || taken
+			}
+			if !draw {
+				continue
+			}
+			lastDraw, skipped = time.Now(), false
+		} else if flags&1 == 0 && !redraw && w == oldW && h == oldH {
 			continue
 		}
 		oldW, oldH = w, h
@@ -639,6 +672,28 @@ func (b *mpvBackend) renderLoop(ready chan<- error) {
 		}
 		b.mu.Unlock()
 	}
+}
+
+// skipPicture takes libmpv's new picture without drawing it, so that libmpv
+// goes on to the next. After broken the renderer cannot be called again.
+func (b *mpvBackend) skipPicture(renderer unsafe.Pointer) (taken, broken bool) {
+	skip, block := int32(1), int32(0)
+	params := []mpvRenderParam{
+		{Kind: mpvRenderParamSkipRendering, Data: unsafe.Pointer(&skip)},
+		{Kind: mpvRenderParamBlockForTargetTime, Data: unsafe.Pointer(&block)}, {},
+	}
+	pp := unsafe.Pointer(&params[0])
+	code, callErr := b.lib.fn("mpv_render_context_render").integer(unsafe.Pointer(&renderer), unsafe.Pointer(&pp))
+	runtime.KeepAlive(params)
+	if err := b.lib.err(code, callErr); err != nil {
+		b.recordRenderError(err)
+		return false, callErr != nil
+	}
+	if err := b.lib.fn("mpv_render_context_report_swap").call(nil, unsafe.Pointer(&renderer)); err != nil {
+		b.recordRenderError(err)
+		return true, true
+	}
+	return true, false
 }
 
 func (b *mpvBackend) recordRenderError(err error) {
