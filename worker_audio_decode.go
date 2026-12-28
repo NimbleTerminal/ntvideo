@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"time"
 	"unsafe"
 
@@ -131,13 +132,17 @@ func (a *streamAudio) giveUp(reason string) {
 
 // chunk is AudioDecoder's AudioChunk.
 func (a *streamAudio) chunk() (ntmediabox.AudioChunk, bool) {
-	d := &a.decoder
+	d, lead := &a.decoder, soundLead
+	if a.live {
+		lead = liveSoundLead
+		a.dropOld()
+	}
 	if d.context == nil || !d.clock || a.gaveUp {
 		return ntmediabox.AudioChunk{}, false
 	}
 	for tries := 0; ; {
 		for d.sent < len(d.samples) {
-			if d.at > d.pos+soundLead {
+			if d.at > d.pos+lead {
 				return ntmediabox.AudioChunk{}, false
 			}
 			part := d.samples[d.sent:min(len(d.samples), d.sent+2*ntmediabox.MaxAudioChunkFrames)]
@@ -163,6 +168,38 @@ func (a *streamAudio) chunk() (ntmediabox.AudioChunk, bool) {
 			return ntmediabox.AudioChunk{}, false
 		}
 	}
+}
+
+// dropOld keeps a live stream's sound to the newest. When more than
+// liveSoundBacklog waits, it leaves out all packets but the last liveSoundKeep,
+// and with them what is left of the frame before.
+func (a *streamAudio) dropOld() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	stamp := func(p unsafe.Pointer) int64 { return *(*int64)(unsafe.Add(p, avPacketTime)) }
+	first := slices.IndexFunc(a.packets, func(p unsafe.Pointer) bool { return stamp(p) != avNoTime })
+	if first < 0 {
+		return // nothing waits, or nothing says how old it is
+	}
+	// A packet without a time counts as the one before it.
+	times, at := make([]time.Duration, len(a.packets)), a.trackTime(stamp(a.packets[first]))
+	for i, p := range a.packets {
+		if s := stamp(p); s != avNoTime {
+			at = a.trackTime(s)
+		}
+		times[i] = at
+	}
+	n := soundToDrop(times, liveSoundBacklog, liveSoundKeep)
+	if n == 0 {
+		return
+	}
+	for range n {
+		packet, _ := a.nextLocked()
+		a.lib.freePacket(packet)
+	}
+	// What comes next is where its own time says, however small the hole is.
+	d := &a.decoder
+	d.samples, d.sent, d.jumped, d.running = d.samples[:0], 0, true, false
 }
 
 func soundTime(frames int) time.Duration {

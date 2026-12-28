@@ -8,7 +8,7 @@ import "nimbleterminal.dev/ntmediabox"
 // Linux. LoadStream refuses streams elsewhere, so nothing comes here.
 type streamAudio struct{}
 
-func startStreamAudio(string) *streamAudio       { return &streamAudio{} }
+func startStreamAudio(string, bool) *streamAudio { return &streamAudio{} }
 func (*streamAudio) Write(b []byte) (int, error) { return len(b), nil }
 func (*streamAudio) CloseWrite()                 {}
 func (*streamAudio) close()                      {}

@@ -24,13 +24,14 @@ import (
 // beeps describes a test stream: white and a 1 kHz tone for the first 100 ms
 // of every second, else black and silent.
 type beeps struct {
-	format    string // "ts" or "fmp4"
+	format    string // "ts", "ts0" or "fmp4"
 	seconds   int
 	from      time.Duration // the times in the file start here
 	soundFrom time.Duration // the sound track starts this much later
 	rate      int           // 48000
 	channels  int           // 2
 	sound     []string      // ffmpeg's options for the sound track; AAC
+	fragment  time.Duration // an "fmp4" begins one at least this often, not only with a keyframe
 }
 
 func ffmpegOrSkip(t *testing.T) string {
@@ -82,6 +83,9 @@ func container(format string) []string {
 	if format == "fmp4" {
 		return []string{"-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4"}
 	}
+	if format == "ts0" { // its times start at 0 and not, as ffmpeg has it, at 1.4 s
+		return []string{"-muxdelay", "0", "-f", "mpegts"}
+	}
 	return []string{"-f", "mpegts"}
 }
 
@@ -97,7 +101,10 @@ func (b beeps) clip(t *testing.T) []byte {
 		args = append(args, "-c:a", "aac", "-b:a", "128k")
 	}
 	args = append(args, b.sound...)
-	if b.format == "ts" {
+	if b.fragment > 0 {
+		args = append(args, "-frag_duration", strconv.FormatInt(b.fragment.Microseconds(), 10))
+	}
+	if b.format != "fmp4" {
 		args = append(args, "-output_ts_offset", fmt.Sprint(b.from.Seconds()))
 	}
 	clip := runFFmpeg(t, append(args, container(b.format)...)...)
@@ -142,9 +149,9 @@ func delayFragments(t *testing.T, clip []byte, seconds uint64) {
 }
 
 // readAll has a stream's sound read to its end without decoding it.
-func readAll(t *testing.T, clip []byte) *streamAudio {
+func readAll(t *testing.T, clip []byte, live bool) *streamAudio {
 	t.Helper()
-	a := startStreamAudio("")
+	a := startStreamAudio("", live)
 	t.Cleanup(a.close)
 	_, _ = a.Write(clip)
 	a.CloseWrite()
@@ -176,7 +183,7 @@ func TestMPVStreamAudioPackets(t *testing.T) {
 			if _, err := fmt.Sscan(string(out), &index, &want); err != nil {
 				t.Fatalf("%v: %q", err, out)
 			}
-			a := readAll(t, clip)
+			a := readAll(t, clip, false)
 			if reason, over := a.ended(); over {
 				t.Fatalf("no sound: %q", reason)
 			}
@@ -351,7 +358,7 @@ func TestMPVStreamAudioRefuses(t *testing.T) {
 		"noise":                       bytes.Repeat([]byte("ntvideo"), 10000),
 	} {
 		t.Run(name, func(t *testing.T) {
-			a := readAll(t, data)
+			a := readAll(t, data, false)
 			if _, ok := a.next(); ok {
 				t.Error("there are packets")
 			}

@@ -9,18 +9,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"nimbleterminal.dev/ntmediabox"
 )
 
-// soundEvent is one message of the worker. Exactly one field is set.
+// soundEvent is one message of the worker, and when it came. Exactly one of the
+// other fields is set.
 type soundEvent struct {
+	at     time.Time
 	status *ntmediabox.Status
 	state  *ntmediabox.AudioState
 	chunk  *ntmediabox.AudioChunk
@@ -61,6 +65,7 @@ func startSoundSession(t *testing.T) *soundSession {
 			time.Sleep(d)
 		default:
 		}
+		e.at = time.Now()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.events = append(s.events, e)
@@ -92,7 +97,26 @@ func (s *soundSession) recorded() []soundEvent {
 // play plays a clip to its end and returns what came.
 func (s *soundSession) play(t *testing.T, clip []byte) []soundEvent {
 	t.Helper()
-	stream, err := s.c.OpenStream(ntmediabox.StreamRequest{})
+	return s.feed(t, ntmediabox.StreamRequest{}, func(ctx context.Context, stream *ntmediabox.Stream) error {
+		if _, err := stream.Write(ctx, clip); err != nil {
+			return err
+		}
+		return stream.End()
+	})
+}
+
+// playPaced plays f as req asks and returns what came, with when.
+func (s *soundSession) playPaced(t *testing.T, req ntmediabox.StreamRequest, f pacedFeed) []soundEvent {
+	t.Helper()
+	return s.feed(t, req, func(ctx context.Context, stream *ntmediabox.Stream) error {
+		return writePaced(ctx, stream, f, time.Now())
+	})
+}
+
+// feed plays the stream that write writes and ends, and returns what came.
+func (s *soundSession) feed(t *testing.T, req ntmediabox.StreamRequest, write func(context.Context, *ntmediabox.Stream) error) []soundEvent {
+	t.Helper()
+	stream, err := s.c.OpenStream(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,11 +125,7 @@ func (s *soundSession) play(t *testing.T, clip []byte) []soundEvent {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	go func() {
-		if _, err := stream.Write(ctx, clip); err == nil {
-			_ = stream.End()
-		}
-	}()
+	go func() { _ = write(ctx, stream) }() // when it fails, no Ended comes
 	for {
 		select {
 		case <-s.c.Dead():
@@ -248,7 +268,7 @@ func (b beeps) timesOf(t *testing.T, clip []byte) (c clipTimes) {
 		}
 		return time.Duration(f * float64(time.Second))
 	}
-	if b.format == "ts" { // libmpv does not look for the start of an MP4
+	if b.format == "ts" { // libmpv does not look for the start of an MP4, nor of a live stream
 		c.start = seconds(probe.Format.Start)
 	}
 	first := func(kind string) time.Duration {
@@ -300,6 +320,18 @@ func checkBeeps(t *testing.T, chunks []ntmediabox.AudioChunk, want []time.Durati
 			t.Errorf("the beep at %s has %.0f Hz", got[i].at, got[i].hz)
 		}
 	}
+}
+
+// beepsFrom leaves out the beeps that are due before from. One must be left.
+func beepsFrom(t *testing.T, due []time.Duration, from time.Duration) []time.Duration {
+	t.Helper()
+	for i, at := range due {
+		if at >= from {
+			return due[i:]
+		}
+	}
+	t.Fatalf("no beep is left to check from %s on: %v", from, due)
+	return nil
 }
 
 func TestMPVStreamAudioTimes(t *testing.T) {
@@ -595,14 +627,7 @@ func TestMPVStreamAudioLate(t *testing.T) {
 			after = append(after, c)
 		}
 	}
-	want := b.beepTimes(t, clip)
-	for len(want) > 0 && want[0] < before+jump {
-		want = want[1:]
-	}
-	if len(want) == 0 {
-		t.Fatal("no beep is left to check")
-	}
-	checkBeeps(t, after, want)
+	checkBeeps(t, after, beepsFrom(t, b.beepTimes(t, clip), before+jump))
 }
 
 func TestMPVStreamAudioUnknownVersion(t *testing.T) {
@@ -638,5 +663,278 @@ func TestMPVStreamAudioUnknownVersion(t *testing.T) {
 	}
 	if !strings.Contains(reason, "libavcodec 63.") {
 		t.Fatalf("the reason is %q", reason)
+	}
+}
+
+// liveChunk is a chunk of a live stream's sound, with what the host had been
+// told when it came.
+type liveChunk struct {
+	ntmediabox.AudioChunk
+	at     time.Time
+	lead   time.Duration // its time less the last position
+	played time.Duration // the last position less the first while Playing; 0 before
+}
+
+func liveChunks(events []soundEvent) (chunks []liveChunk) {
+	var last, first *ntmediabox.Status
+	for _, e := range events {
+		if e.status != nil {
+			last = e.status
+			if first == nil && last.State == ntmediabox.Playing {
+				first = last
+			}
+		}
+		if e.chunk != nil {
+			c := liveChunk{AudioChunk: *e.chunk, at: e.at, lead: e.chunk.PTS - last.Position}
+			if last.State == ntmediabox.Playing {
+				c.played = last.Position - first.Position
+			}
+			chunks = append(chunks, c)
+		}
+	}
+	return chunks
+}
+
+// soundAndBreaks says how much sound came, and how often it was marked as not
+// going on after the first chunk.
+func soundAndBreaks(chunks []liveChunk) (sound time.Duration, breaks int) {
+	for i, c := range chunks {
+		sound += framesTime(len(c.Samples) / 2)
+		if i > 0 && c.Discontinuity {
+			breaks++
+		}
+	}
+	return sound, breaks
+}
+
+// handFed is a live stream's sound whose packets and position a test sets, so
+// that no clock and no feed run.
+type handFed struct {
+	a     *streamAudio
+	rest  []unsafe.Pointer // packets of AAC that have not been given
+	count int              // of all packets
+}
+
+func newHandFed(t *testing.T) *handFed {
+	t.Helper()
+	a := readAll(t, beeps{format: "ts0", seconds: 3}.clip(t), true)
+	h := &handFed{a: a, rest: a.packets, count: len(a.packets)} // the reader has ended
+	a.packets, a.packetBytes = nil, 0
+	t.Cleanup(func() { h.give(t, len(h.rest)) }) // to be freed
+	if st, known := a.state(); known {
+		t.Fatalf("state %+v without a clock", st)
+	}
+	a.decoder.clock = true
+	return h
+}
+
+// at is when packet i is due.
+func (h *handFed) at(i int) time.Duration { return framesTime(i * 1024) }
+
+func (h *handFed) give(t *testing.T, n int) {
+	t.Helper()
+	for _, p := range h.rest[:n] {
+		if err := h.a.push(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.rest = h.rest[n:]
+}
+
+// due returns what comes when the position is pos.
+func (h *handFed) due(t *testing.T, pos time.Duration) (chunks []ntmediabox.AudioChunk) {
+	t.Helper()
+	h.a.decoder.pos = pos
+	for c, ok := h.a.chunk(); ok; c, ok = h.a.chunk() {
+		chunks = append(chunks, c)
+	}
+	bytes := 0
+	for _, p := range h.a.packets {
+		bytes += int(avInt32(p, avPacketSize)) + soundPacketCost
+	}
+	if h.a.packetBytes != bytes {
+		t.Fatalf("%d bytes counted, and %d wait", h.a.packetBytes, bytes)
+	}
+	return chunks
+}
+
+// check wants the sound of the packets from first to last without a hole. Only
+// its first chunk may be marked, and is when the sound jumps there.
+func (h *handFed) check(t *testing.T, chunks []ntmediabox.AudioChunk, first, last int, jumps bool) {
+	t.Helper()
+	checkSteady(t, chunks)
+	for i, c := range chunks {
+		if c.Discontinuity != (jumps && i == 0) {
+			t.Errorf("chunk %d at %s: Discontinuity is %v", i, c.PTS, c.Discontinuity)
+		}
+	}
+	from, to := chunks[0].PTS, chunks[len(chunks)-1].PTS
+	if (from-h.at(first)).Abs() > 5*time.Millisecond || (to-h.at(last)).Abs() > 5*time.Millisecond {
+		t.Errorf("the sound goes from %s to %s, want from %s to %s", from, to, h.at(first), h.at(last))
+	}
+}
+
+func TestMPVLiveStreamAudioKeepsTheNewest(t *testing.T) {
+	h := newHandFed(t)
+	h.give(t, 8)
+	h.check(t, h.due(t, 0), 0, 7, true)
+	h.give(t, 24) // 491 ms: no backlog yet
+	h.check(t, h.due(t, 100*time.Millisecond), 8, 11, false)
+	h.give(t, 6) // 13 to 37 wait, which is 512 ms
+	h.check(t, h.due(t, 600*time.Millisecond), 30, 35, true)
+	h.give(t, len(h.rest)) // over 2 s
+	if chunks := h.due(t, 650*time.Millisecond); len(chunks) != 0 {
+		t.Fatalf("sound for %s at 650ms", chunks[0].PTS)
+	}
+	h.check(t, h.due(t, h.at(h.count-8)-100*time.Millisecond), h.count-8, h.count-6, true)
+}
+
+// Sound that comes well before its picture waits for its time. That is no
+// backlog, however long the stream goes on so.
+func TestMPVLiveStreamAudioWaitsForItsTime(t *testing.T) {
+	const early = 400 * time.Millisecond // so much waits, past what is released
+	h := newHandFed(t)
+	var chunks []ntmediabox.AudioChunk
+	longest := 0
+	for pos := -liveSoundLead - early; pos < h.at(h.count); pos += time.Second / 30 {
+		n := 0
+		for n < len(h.rest) && h.at(h.count-len(h.rest)+n) <= pos+liveSoundLead+early {
+			n++
+		}
+		h.give(t, n)
+		chunks = append(chunks, h.due(t, pos)...)
+		longest = max(longest, len(h.a.packets))
+	}
+	h.check(t, chunks, 0, h.count-1, true)
+	if waited := h.at(longest); waited < early-50*time.Millisecond {
+		t.Errorf("no more than %s waited", waited)
+	}
+}
+
+// A live stream's sound comes just before its picture, and its times are those
+// of the stream itself, as Status.Position is.
+func TestMPVLiveStreamAudioLead(t *testing.T) {
+	t.Parallel()
+	for name, from := range map[string]time.Duration{"from 0": 0, "from 1000 s": 1000 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := beeps{format: "ts0", seconds: 6, from: from}
+			clip := b.clip(t)
+			events := startSoundSession(t).playPaced(t, ntmediabox.StreamRequest{Live: true}, pacedFeed{clip: clip, seconds: b.seconds})
+			var leads []time.Duration
+			for _, c := range liveChunks(events) {
+				if c.played <= time.Second {
+					continue
+				}
+				leads = append(leads, c.lead)
+				if c.lead > 200*time.Millisecond { // 150 ms, and one round of the worker
+					t.Errorf("sound for %s came %s early", c.PTS, c.lead)
+				}
+			}
+			if len(leads) < 50 {
+				t.Fatalf("only %d chunks in steady playback", len(leads))
+			}
+			slices.Sort(leads)
+			t.Logf("%d chunks came between %s and %s early, half of them %s", len(leads), leads[0], leads[len(leads)-1], leads[len(leads)/2])
+			chunks := chunksOf(events)
+			checkSteady(t, chunks)
+			checkBeeps(t, chunks, beepsFrom(t, b.beepTimes(t, clip), chunks[0].PTS))
+		})
+	}
+}
+
+// After late data the sound goes on with the newest, as the picture does. What
+// was held is left out, and does not come in pieces or all at once.
+func TestMPVLiveStreamAudioFollowsASkip(t *testing.T) {
+	t.Parallel()
+	for _, held := range []time.Duration{time.Second, 3 * time.Second} {
+		t.Run(held.String(), func(t *testing.T) {
+			t.Parallel()
+			testSoundAfterHold(t, held)
+		})
+	}
+}
+
+func testSoundAfterHold(t *testing.T, held time.Duration) {
+	b := beeps{format: "ts0", seconds: 12}
+	clip := b.clip(t)
+	events := startSoundSession(t).playPaced(t, ntmediabox.StreamRequest{Live: true}, pacedFeed{clip, b.seconds, 3 * time.Second, held})
+	chunks := liveChunks(events)
+	sound, breaks := soundAndBreaks(chunks)
+	t.Logf("%s of sound with %d breaks", sound, breaks)
+	if rest := 12*time.Second - held; sound < rest-2*time.Second || sound > rest+500*time.Millisecond {
+		t.Errorf("%s of sound came of 12 s with %s held", sound, held)
+	}
+	if breaks < 1 || breaks > 3 {
+		t.Errorf("%d breaks after the first chunk", breaks)
+	}
+	var after []ntmediabox.AudioChunk
+	end := events[len(events)-1].at
+	for _, c := range chunks {
+		if end.Sub(c.at) > 2*time.Second {
+			continue
+		}
+		after = append(after, c.AudioChunk)
+		if c.lead > 200*time.Millisecond {
+			t.Errorf("sound for %s came %s early", c.PTS, c.lead)
+		}
+	}
+	if len(after) < 50 {
+		t.Fatalf("only %d chunks in the last 2 s", len(after))
+	}
+	checkSteady(t, after)
+	checkBeeps(t, after, beepsFrom(t, b.beepTimes(t, clip), after[0].PTS))
+}
+
+// Sound comes soon after the first picture, or after its own start when that is
+// later: a track of which nothing has come yet is not taken for none.
+func TestMPVLiveStreamAudioStartsSoon(t *testing.T) {
+	t.Parallel()
+	for name, b := range map[string]beeps{
+		"AAC":            {},
+		"Opus":           {sound: []string{"-c:a", "libopus", "-b:a", "128k"}},
+		"AAC, 1 s later": {soundFrom: time.Second},
+		// In longer fragments the sound comes too long after its picture.
+		"AAC in MP4": {format: "fmp4", fragment: 40 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b.seconds = 6
+			if b.format == "" {
+				b.format = "ts0"
+			}
+			events := startSoundSession(t).playPaced(t, ntmediabox.StreamRequest{Live: true}, pacedFeed{clip: b.clip(t), seconds: b.seconds})
+			chunks := liveChunks(events)
+			if len(chunks) == 0 {
+				t.Fatalf("no sound: %+v", statesOf(events))
+			}
+			for _, e := range events {
+				if e.status == nil || e.status.State != ntmediabox.Playing {
+					continue
+				}
+				took := chunks[0].at.Sub(e.at)
+				t.Logf("sound from %s on came %s after the first word of playing", chunks[0].PTS, took)
+				if took > b.soundFrom+300*time.Millisecond {
+					t.Errorf("the first sound came %s after the first word of playing", took)
+				}
+				return
+			}
+			t.Fatal("it never played")
+		})
+	}
+}
+
+func TestMPVLiveStreamWithoutSound(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("sound works only on macOS so far")
+	}
+	clip := streamClip(t, "ts", 3, "320x180")
+	events := startSoundSession(t).playPaced(t, ntmediabox.StreamRequest{Live: true}, pacedFeed{clip: clip, seconds: 3}) // to Ended
+	if states := statesOf(events); len(states) != 1 || states[0].Channels != 0 || states[0].Reason != "" {
+		t.Errorf("states %+v", states)
+	}
+	if n := len(chunksOf(events)); n != 0 {
+		t.Errorf("%d chunks of sound", n)
 	}
 }

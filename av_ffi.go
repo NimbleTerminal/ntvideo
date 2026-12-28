@@ -31,6 +31,7 @@ const (
 	avStreamParameters  = 16
 	avStreamTimeBase    = 32
 	avStreamDiscard     = 68
+	avPacketTime        = 8 // AVPacket.pts
 	avPacketSize        = 32
 	avPacketStreamIndex = 36
 	avParametersCodec   = 4  // AVCodecParameters.codec_id

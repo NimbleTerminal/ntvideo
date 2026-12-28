@@ -26,3 +26,36 @@ func TestLiveDraw(t *testing.T) {
 		}
 	}
 }
+
+func TestSoundToDrop(t *testing.T) {
+	ms := func(v ...int) (d []time.Duration) {
+		for _, x := range v {
+			d = append(d, time.Duration(x)*time.Millisecond)
+		}
+		return d
+	}
+	upTo := func(last int) (d []time.Duration) { // packets 20 ms apart, from 0
+		for x := 0; x <= last; x += 20 {
+			d = append(d, ms(x)...)
+		}
+		return d
+	}
+	for _, c := range []struct {
+		name  string
+		times []time.Duration
+		want  int
+	}{
+		{"nothing waits", nil, 0},
+		{"one packet", ms(500), 0},
+		{"as much as is kept", ms(0, 20, 40, 60, 80, 100, 120, 140, 160), 0},
+		{"three seconds after a hiccup", upTo(3000), 142}, // keeps 2840..3000
+		{"a jump ahead in the times", ms(0, 20, 40, 90000, 90020), 3},
+		{"the times begin again", ms(5000, 5020, 0, 20), 2},
+		{"early sound that waits for its time", upTo(400), 0},
+		{"just over the backlog", upTo(520), 18}, // keeps 360..520
+	} {
+		if got := soundToDrop(c.times, liveSoundBacklog, liveSoundKeep); got != c.want {
+			t.Errorf("%s: %d", c.name, got)
+		}
+	}
+}

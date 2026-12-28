@@ -88,7 +88,7 @@ func (d *workerDecoder) LoadStream(req ntmediabox.StreamRequest, r io.Reader) er
 	if d.opts.StreamAudio {
 		// The sound gets a copy of what libmpv gets. It takes the bytes at once
 		// or not at all, so libmpv never waits for it.
-		d.audio = startStreamAudio(libraryPath)
+		d.audio = startStreamAudio(libraryPath, req.Live)
 		r = io.TeeReader(r, d.audio)
 	}
 	go func(audio *streamAudio) {

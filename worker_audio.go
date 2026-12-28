@@ -32,6 +32,7 @@ type soundTrack struct {
 // All other methods belong to the goroutine that serves the connection, except
 // Write and CloseWrite, which the one that copies the stream calls.
 type streamAudio struct {
+	live       bool // never changes
 	in, out    *os.File
 	stopping   chan struct{} // closed when no more bytes are wanted
 	pumpDone   chan struct{}
@@ -56,16 +57,16 @@ type streamAudio struct {
 }
 
 // startStreamAudio never fails: what goes wrong becomes its reason.
-func startStreamAudio(libmpvPath string) *streamAudio {
-	return newStreamAudio(func(a *streamAudio, pipe *os.File) {
+func startStreamAudio(libmpvPath string, live bool) *streamAudio {
+	return newStreamAudio(live, func(a *streamAudio, pipe *os.File) {
 		if err := a.readSound(libmpvPath, pipe); err != nil {
 			a.end(err.Error())
 		}
 	})
 }
 
-func newStreamAudio(read func(a *streamAudio, pipe *os.File)) *streamAudio {
-	a := &streamAudio{stopping: make(chan struct{}), pumpDone: make(chan struct{}), readerDone: make(chan struct{})}
+func newStreamAudio(live bool, read func(a *streamAudio, pipe *os.File)) *streamAudio {
+	a := &streamAudio{live: live, stopping: make(chan struct{}), pumpDone: make(chan struct{}), readerDone: make(chan struct{})}
 	a.more.L = &a.mu
 	var err error
 	if a.out, a.in, err = os.Pipe(); err != nil {
@@ -181,6 +182,10 @@ func (a *streamAudio) waiting() int {
 func (a *streamAudio) next() (packet unsafe.Pointer, ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.nextLocked()
+}
+
+func (a *streamAudio) nextLocked() (packet unsafe.Pointer, ok bool) {
 	if len(a.packets) == 0 {
 		return nil, false
 	}
@@ -262,7 +267,14 @@ func (a *streamAudio) readSound(libmpvPath string, pipe *os.File) error {
 	var options unsafe.Pointer
 	defer lib.free("av_dict_free", &options)
 	flags := int32(0)
-	for _, o := range [][2]string{{"format_whitelist", "mpegts,mov"}, {"protocol_whitelist", "pipe"}} {
+	settings := [][2]string{{"format_whitelist", "mpegts,mov"}, {"protocol_whitelist", "pipe"}}
+	if a.live {
+		// Do not read 20 pictures first to find how many come in a second. How
+		// much may be read stays as it is: with a low limit, a track of which
+		// nothing has come yet would be taken for none.
+		settings = append(settings, [2]string{"fpsprobesize", "0"})
+	}
+	for _, o := range settings {
 		p, name, value := unsafe.Pointer(&options), cstring(o[0]), cstring(o[1])
 		if _, err := lib.integer("av_dict_set", unsafe.Pointer(&p), unsafe.Pointer(&name), unsafe.Pointer(&value), unsafe.Pointer(&flags)); err != nil {
 			return err

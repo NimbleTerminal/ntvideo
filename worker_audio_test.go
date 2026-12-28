@@ -12,7 +12,7 @@ import (
 
 // Nobody reads the second pipe, and writing to it must not be noticed.
 func TestStreamAudioWriteNeverWaits(t *testing.T) {
-	a := newStreamAudio(func(a *streamAudio, pipe *os.File) { <-a.stopping })
+	a := newStreamAudio(false, func(a *streamAudio, pipe *os.File) { <-a.stopping })
 	defer a.close()
 	block := make([]byte, 64<<10)
 	start := time.Now()
@@ -39,7 +39,7 @@ func TestStreamAudioWriteNeverWaits(t *testing.T) {
 func TestStreamAudioPassesBytesOn(t *testing.T) {
 	var got bytes.Buffer
 	read := make(chan struct{})
-	a := newStreamAudio(func(a *streamAudio, pipe *os.File) {
+	a := newStreamAudio(false, func(a *streamAudio, pipe *os.File) {
 		_, _ = io.Copy(&got, pipe)
 		close(read)
 	})
@@ -69,7 +69,7 @@ func TestStreamAudioPassesBytesOn(t *testing.T) {
 
 // The first reason counts: what follows from it is not news.
 func TestStreamAudioEndsOnce(t *testing.T) {
-	a := newStreamAudio(func(a *streamAudio, pipe *os.File) { <-a.stopping })
+	a := newStreamAudio(false, func(a *streamAudio, pipe *os.File) { <-a.stopping })
 	defer a.close()
 	a.end("first")
 	a.end("second")
@@ -82,7 +82,7 @@ func TestStreamAudioEndsOnce(t *testing.T) {
 // number must not come to mean another file.
 func TestStreamAudioClosesInOrder(t *testing.T) {
 	open := make(chan error, 1)
-	a := newStreamAudio(func(a *streamAudio, pipe *os.File) {
+	a := newStreamAudio(false, func(a *streamAudio, pipe *os.File) {
 		_, _ = io.Copy(io.Discard, pipe) // returns when the write end is closed
 		time.Sleep(50 * time.Millisecond)
 		_, err := pipe.Stat()
