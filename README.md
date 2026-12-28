@@ -9,7 +9,7 @@ half-block rendering. Audio belongs to the browser or the OS media backend.
 
 This is an experimental MVP, with a portable public API offering native and browser playback.
 
-For v0.11.0 changes, see the [changelog](CHANGELOG.md) and
+For v0.12.0 changes, see the [changelog](CHANGELOG.md) and
 [migration guide](MIGRATING.md). Hosts upgrading from v0.1.0 must also account
 for the v0.2.0 `Model.Close` API change.
 
@@ -698,18 +698,80 @@ that fetches live or segmented media itself. Drive the worker with an
 `ntmediabox.Client` and call `OpenStream`, then write MPEG-TS, fragmented MP4, or
 another container that can be read from start to end. The worker holds at most
 32 MiB or 30 seconds ahead of the picture and keeps nothing it has played.
-`Status` reports `Buffering` while bytes are late and `Ended` after the last one.
+`Status` reports `Buffering` while bytes are late, except for a live stream (see
+below), and `Ended` after the last one.
 On macOS the host can also have a stream's sound. Handshake with
 `ntmediabox.KindAV` instead of `KindVideo` (a host with its own dispatch sets
 `PlayerOptions.StreamAudio`), and set `ClientOptions.OnAudioState` and `OnAudio`.
 Sound comes as 48 kHz, 16-bit stereo, half a second before it is due on the clock
-of `Status.Position`; playing it is up to the host. It is decoded beside libmpv
-by the FFmpeg libraries that libmpv itself uses, from MPEG-TS and MP4 only.
+of `Status.Position` (much less for a live stream); playing it is up to the host.
+It is decoded beside libmpv by the FFmpeg libraries that libmpv itself uses, from
+MPEG-TS and MP4 only.
 Where their versions are not the ones this was checked with, or the sound cannot
 be decoded, `OnAudioState` says why, and the picture plays without it.
 
-A stream cannot seek, and `Model`, `Player`, and the headless functions still
-accept only local files: no address or descriptor can be named as a source.
+A stream opened with `ntmediabox.StreamRequest{Live: true}` is **live**: the
+worker shows the newest picture it has, not every picture, and after late data it
+skips ahead instead of staying behind. It draws at most 30 pictures a second and
+takes the rest undrawn. A host that asks for a live stream needs `ntmediabox`
+v0.7.0 and a worker built from ntvideo v0.12.0 or newer.
+
+The measurements here and below are from one machine (macOS, Apple silicon) and
+are not guarantees. The live picture was about 0.1 to 0.15 s behind (91 to 140 ms),
+and the first one came after about 0.2 s. An ordinary stream of the same feed was
+about 0.8 s behind. After late data it stayed further behind for good: by what was
+held back, and by about a second even when less was held (0.3 s held cost about
+1 s).
+
+- `Status.Position` follows the newest picture, so it jumps ahead after late
+  data. It counts in the stream's own time stamps and need not start at 0. Use
+  how it grows, not its value.
+- `Status` never reports `Buffering`. A feed that stops leaves the state at
+  `Playing` with a position that stands still, but a position that stands still is
+  not always a feed that stops (see 4 below). `Ended` comes after `Stream.End`, as
+  for any stream.
+- Sound, on macOS only like all stream sound, is released at most 150 ms ahead of
+  the position, so the host's sound buffer must be short. With a feed that ffmpeg
+  muxed with `-muxdelay 0` it came about 60 ms ahead. A host that waits half a
+  second for sound will play it late.
+- Sound follows a skip. When more than 500 ms of it is waiting, the older part is
+  left out down to the newest 160 ms, and the next chunk is marked
+  `Discontinuity`. One late arrival shows as one or two such chunks. While sound
+  is being lost as described below, such chunks come all the time, if any sound
+  still comes.
+
+A live stream's sound is lost, in part or whole, in five cases. The host is not
+told why: `AudioState` still says there is sound. For 1 and 2, the sound of a feed
+that ffmpeg muxed with `-muxdelay 0` was written later or earlier by the times
+given; unshifted, all of it came.
+
+1. Sound that comes after its picture in the bytes. 50 ms after its picture,
+   nearly all of it came (19.05 of 20 s) but with a break about every half second;
+   from 100 ms after, none came. With ffmpeg's default MPEG-TS muxing about a
+   third to two fifths of the sound came (4.0 of 12 s in one run, 7.9 of 20 s in
+   another), with a break about every quarter second. With fragmented MP4 in 1 s
+   fragments 0.7 of 12 s came.
+2. Sound that runs far ahead of its picture. Up to about 0.5 s ahead all of it
+   comes but for the start (at 0.5 s the first 0.4 s was lost); from about 0.6 s
+   ahead nearly none does.
+3. A picture slower than about 7 a second. The position moves only when a picture
+   is shown, so sound is lost between pictures. This follows from the 150 ms above
+   and was not measured.
+4. A feed whose own time stamps start less than a minute before they wrap, which
+   those of MPEG-TS do every 26.5 hours. It reports `Playing` with a position of 0
+   and gives no sound until the wrap.
+5. A feed too heavy for one processor core. A live stream is decoded on one thread,
+   as fast as it arrives. When one core cannot decode the feed in real time, the
+   picture falls further and further behind and the sound is lost; a stream that is
+   not live copes better with such a feed. 4K at 60 pictures a second and 41 Mbit/s
+   kept up (50 ms behind); 4K at 30 pictures a second and 233 Mbit/s did not (4.7 s
+   behind after 9 s, and growing).
+
+Nobody has listened to a live stream's sound yet; only its timing was measured.
+
+A stream, live or not, cannot seek, and `Model`, `Player`, and the headless
+functions still accept only local files: no address or descriptor can be named as
+a source. A live stream is played only through the worker.
 
 Library paths and FFmpeg executable paths must come from trusted host settings.
 `PlayerOptions.LibraryPath` selects an explicit libmpv for `Player` or a custom

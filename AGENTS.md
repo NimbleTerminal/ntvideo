@@ -2,7 +2,7 @@
 
 ntvideo is a Bubble Tea v2 component with native runtime-loaded libmpv and
 browser HTML video backends. Read README.md for the public contract and
-MIGRATING.md for v0.11.0 upgrade notes and earlier compatibility changes.
+MIGRATING.md for v0.12.0 upgrade notes and earlier compatibility changes.
 
 ## Structure and boundaries
 
@@ -14,6 +14,9 @@ MIGRATING.md for v0.11.0 upgrade notes and earlier compatibility changes.
 - The worker's byte streams (`worker_stream.go`) are the one source that is not
   a file. Only `LoadStream` makes an `fd://` address, from a pipe it owns; keep
   its closing order (write end, libmpv, read end) and `streamOptions` bounds.
+  A live stream adds `liveStreamOptions`, which keeps the whitelist in its
+  `demuxer-lavf-o`. Changes for live streams must not change a stream that is
+  not live.
 - Use ntpicture for native presentation, shared terminal sessions, image IDs,
   and Close/Keep cleanup. Preserve asynchronous presentation pacing and stale
   frame rejection when seeking, resizing, hiding, or switching modes.

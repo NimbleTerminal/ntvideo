@@ -1,5 +1,12 @@
 # Migration guide
 
+## Upgrading to v0.12.0
+
+Existing public API signatures are unchanged, and nothing changes for existing hosts: files and streams that are not live behave as before.
+
+- **To play a live stream, update `ntmediabox` to v0.7.0 in the host and ship the worker built from v0.12.0.** A worker built before v0.12.0 ends the connection when a host calls `Client.OpenStream` with `StreamRequest.Live`.
+- A live stream is not an ordinary stream played sooner. `Status.Position` jumps ahead after late data and need not start at 0, `Status` never reports `Buffering`, and sound comes tens of milliseconds before its picture instead of half a second. Read the README on live streams, with its limits on sound, before asking for one.
+
 ## Upgrading to v0.11.0
 
 Existing public API signatures are unchanged; `PlayerOptions.StreamAudio` is additive, and a session of `ntmediabox.KindVideo` behaves as before.

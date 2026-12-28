@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v0.12.0 (2026-12-26)
+
+ * **The worker keeps a live stream at now:**
+   * A stream opened with `ntmediabox.StreamRequest{Live: true}` shows the newest picture and skips ahead after late data. `Status.Position` follows that picture and counts in the stream's own time stamps, and `Status` never reports `Buffering`. Streams that are not live behave as before.
+   * A live stream's sound (macOS) is released at most 150 ms ahead of the position, so the host's sound buffer must be short. After a skip the older sound is left out and the next chunk is marked `Discontinuity`.
+   * Live sound that comes after its picture in the bytes has breaks, and from about 100 ms after it none comes. Up to about 0.5 s ahead of its picture all of it comes but for the start, and from about 0.6 s ahead nearly none does. A picture slower than about 7 a second loses sound too; that follows from the 150 ms and was not measured. The host is not told why: `AudioState` still says there is sound. The README has the measurements and the other limits of live streams.
+ * **Dependencies:**
+   * Update `ntmediabox` to v0.7.0.
+
 ## v0.11.0 (2026-12-26)
 
  * **The worker can give a stream's sound to its host (macOS):**

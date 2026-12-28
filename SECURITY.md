@@ -68,6 +68,18 @@ read at fixed offsets, and only with the major versions they were checked for
 (libavformat 63, libavcodec 63, libavutil 61, libswresample 7). A failure of the
 sound ends the sound, not the picture.
 
+A host can mark a stream as live (`StreamRequest.Live`). The bounds on libmpv's
+read-ahead stay, and the worker adds a fixed set of libmpv options:
+`demuxer-lavf-probe-info=nostreams`, `demuxer-lavf-analyzeduration=0.1`,
+`demuxer-lavf-o=protocol_whitelist=file,fflags=+nobuffer`, `cache-pause=no`,
+`video-latency-hacks=yes`, `vd-lavc-threads=1`, and `untimed=yes`. The sound
+reader also gets `fpsprobesize=0`. libmpv's protocol whitelist and the sound
+reader's format and protocol lists are the same for live streams as for others.
+A live stream is decoded on one thread, as fast as it arrives. When one core
+cannot decode the feed in real time, the picture falls further and further behind
+and the sound is lost; a stream that is not live copes better with such a feed.
+The README's limits of live streams say what was measured.
+
 On load, the host creates a `0700` staging directory and exposes the video
 there under a bare name (`video` plus a short sanitized extension). The staged
 entry is a symlink to the validated file, a hard link when symlink creation
