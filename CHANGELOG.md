@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Unreleased
+
+ * **Dependencies:**
+   * Update `ntmediabox` to v0.8.0, `ntpicture` to v0.4.0, and Bubble Tea to v2.4.2. The example player also moves to Booba v0.16.1.
+
 ## v0.12.0 (2026-12-27)
 
  * **The worker keeps a live stream at now:**
