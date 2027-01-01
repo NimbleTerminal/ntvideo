@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## v0.12.1 (2027-01-01)
 
  * **Dependencies:**
    * Update `ntmediabox` to v0.8.0, `ntpicture` to v0.4.0, and Bubble Tea to v2.4.2. The example player also moves to Booba v0.16.1.
